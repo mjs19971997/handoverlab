@@ -276,6 +276,7 @@ BFD_TIMERS = (1, 2, 3, 4, 5, 6, 8, 10)              # beamFailureDetectionTimer 
 BFR_TIMERS_S = (0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.15, 0.2)   # beamFailureRecoveryTimer ms10..ms200
 PREAMBLE_TRANS_MAX = (3, 4, 5, 6, 7, 8, 10, 20, 50, 100, 200)  # preambleTransMax n3..n200 (RACH-ConfigGeneric)
 SCS_KHZ = (15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 960.0)
+SSB_PERIODS_S = (0.005, 0.01, 0.02, 0.04, 0.08, 0.16)   # ssb-periodicityServingCell ms5..ms160 (TS 38.331)
 
 
 @dataclass
@@ -514,6 +515,19 @@ class ProtocolConfig:
     # qout_window_s / qin_window_s (or the rlm_eval windows; the model up to 2.11); "window" the mean over the last
     # T_Evaluate_out / T_Evaluate_in, the quality "estimated over the last" evaluation period of TS 38.133 8.1.2.2
     rlm_filter: str = "exp"
+    # l1_model (off by default): "step" every engine step is a sample of radio link monitoring and beam failure
+    # detection (the model up to 2.12); "ssb" only the SSB occasions are: the steps k with k mod n_ssb = 0,
+    # n_ssb = round(ssb_period_s / step_s), one phase for all cells (synchronised network, TS 38.133 7.4;
+    # ssb-periodicityServingCell of TS 38.331), the windows hold round(T_Evaluate / T_SSB) samples and the
+    # exponential filters weigh each occasion with 1 - exp(-T_SSB / T_Evaluate) (TS 38.133 8.1.2.2, 8.5.2.2); and
+    # every engine keeps the reported SS-SINR of the serving SSB (TS 38.215 5.1.5): the linear mean of the desired
+    # power over the mean of noise plus interference over the occasions of the last measurement period (TS 38.133
+    # Tables 9.2.5.2-1/-2, T_SMTC = ssb_period_s), restarted on a new cell
+    l1_model: str = "step"
+    # l1_sinr_error_db (with l1_model "ssb"): standard deviation [dB] of a zero-mean Gaussian error of
+    # the reported SS-SINR, one draw per user and measurement period (own random stream "l1"); 0: no error.  TS
+    # 38.133 Tables 10.1.12.1.1-1 / 10.1.13.1.1-1 give +-3.0 dB (SSB Es/Iot >= -3 dB) without a confidence level
+    l1_sinr_error_db: float = 0.0
     # rrc_detail "3gpp" (since 2.1.0): the details of TS 38.331 / 38.133 found in the audit of 2.1.0 (out-of-sync
     # and in-sync indications every max(10 ms, T_SSB) with the N310/N311 counting of clause 7.2, the source link
     # of DAPS monitored during T304, ltm-Config kept across an LTM cell switch, the L3 filter reference X of the
@@ -869,6 +883,22 @@ class Scenario:
         _check(P.rlm_filter in ("exp", "window"), "protocol.rlm_filter", "must be 'exp' or 'window'")
         _check(P.rlm_filter == "exp" or P.dc is None, "protocol.rlm_filter",
                "'window' is not available with dual connectivity (protocol.dc)")
+        _check(P.l1_model in ("step", "ssb"), "protocol.l1_model", "must be 'step' or 'ssb'")
+        _check(isinstance(P.l1_sinr_error_db, (int, float)) and P.l1_sinr_error_db >= 0.0,
+               "protocol.l1_sinr_error_db", "must be >= 0")
+        _check(P.l1_sinr_error_db == 0.0 or P.l1_model == "ssb", "protocol.l1_sinr_error_db",
+               "needs protocol.l1_model 'ssb' (the reported SS-SINR exists only there)")
+        if P.l1_model == "ssb":
+            _check(any(abs(P.ssb_period_s - v) < 1e-9 for v in SSB_PERIODS_S), "protocol.ssb_period_s",
+                   "with l1_model 'ssb' must be a value of ssb-periodicityServingCell of TS 38.331 (%s s)"
+                   % ", ".join("%g" % v for v in SSB_PERIODS_S))
+            r = P.ssb_period_s / P.step_s if P.step_s > 0 else 0.0
+            _check(P.ssb_period_s < P.step_s + 1e-12 or abs(r - round(r)) < 1e-6, "protocol.ssb_period_s",
+                   "with l1_model 'ssb' must be a multiple of protocol.step_s or smaller than it (SSB occasions "
+                   "on the step grid)")
+            _check(P.dc is None and P.ns3_oos_rx is None and not R.fast_fading, "protocol.l1_model",
+                   "'ssb' is not available with dual connectivity (protocol.dc), the ns-3-like link monitoring "
+                   "(protocol.ns3_oos_rx) or radio.fast_fading")
         _check(P.rrc_detail in ("3gpp", "simple"), "protocol.rrc_detail", "must be '3gpp' or 'simple'")
         if P.ns3_oos_rx is not None:
             _check(P.ns3_oos_rx > 0, "protocol.ns3_oos_rx", "must be positive or null")
@@ -1079,7 +1109,8 @@ LATE_KEYS: Dict[str, Tuple[str, ...]] = {"layout": ("lanes", "lane_width_m", "ro
                                                       "discard_timer_s", "sdu_bytes", "dc", "ns3_oos_rx",
                                                       "ns3_ins_rx", "ns3_ctrl_hz", "ns3_ctrl_per_ue_hz",
                                                       "rlm_interference", "rlm_rs_type", "rlm_ssb_overlap",
-                                                      "rlm_bg_se", "meas_detail", "rlm_filter")}
+                                                      "rlm_bg_se", "meas_detail", "rlm_filter", "l1_model",
+                                                      "l1_sinr_error_db")}
 _SECTIONS = {"layout": LayoutConfig, "radio": RadioConfig, "protocol": ProtocolConfig}
 #: keys of :class:`LayerConfig` added after 1.10.0, left out of :meth:`Scenario.to_dict` while unset
 LAYER_LATE_KEYS: Tuple[str, ...] = ("shadow_los_db", "shadow_nlos_db", "shadow_decorr_m", "los_corr_m")

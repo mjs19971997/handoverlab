@@ -102,7 +102,7 @@ class ExtEngine(Engine):
         b0 = self.bcfg[0]
         self.ssb_int = bool(self.beams and b0 is not None and b0.ssb_sinr == "ssb")
         self.ssb_ov = float(b0.ssb_overlap) if self.ssb_int else 0.0
-        self.dt_ = P.step_s
+        self.dt_ = self.t_occ                                # time between two BFD / RLM samples
         # RLM evaluation windows (per user: they depend on the serving cell's frequency range)
         self.rlm38 = P.rlm_eval == "ts38133"
         if self.rlm38:
@@ -197,10 +197,13 @@ class ExtEngine(Engine):
         if self.rlm_win and self.rlm38:
             from .window import WindowMean
             T = [req.rlm_evaluation_periods(P.ssb_period_s, self._sweep_n(c)) for c in range(M)]
-            no = max(1, max(int(round(t[0] / P.step_s)) for t in T))
-            ni = max(1, max(int(round(t[1] / P.step_s)) for t in T))
+            no = max(1, max(int(round(t[0] / self.t_occ)) for t in T))
+            ni = max(1, max(int(round(t[1] / self.t_occ)) for t in T))
             self.wo = WindowMean(np.full(U, no), no)
             self.wi = WindowMean(np.full(U, ni), ni)
+        if self.l1ssb:                                        # reported SS-SINR: the period of each cell's FR
+            self._l1_periods(np.array([req.intra_meas_period(f, P.ssb_period_s, P.fr2_power_class) for f in self.f_c]))
+        self._occ = True                                      # the step is an SSB occasion (always with "step")
         for k in ("beam_switch", "bfr", "bfr_ok", "bfr_fail", "ho_inter"):
             self.C[k] = 0
         self.acc["bfr_time"] = 0.0
@@ -234,6 +237,52 @@ class ExtEngine(Engine):
         p[np.arange(len(users)), c] = 0.0
         data = totc[users, self.car[c]] - self.rc[c] * ln[users, c]
         return self.ssb_ov * p.sum(1) + (1.0 - self.ssb_ov) * data + self.noise_c[c]
+
+    # ------------------------------------------------------------------ scanner view (every SSB of every cell)
+    def _scanner_check(self):
+        if not self.beams:
+            raise ValueError("the SSB scanner view needs radio.beams")
+        if self.ue_rx:
+            raise ValueError("the SSB scanner view is not available with UE receive beams (radio.beams.ue_panels)")
+
+    def ssb_rsrp_all_dbm(self, i, ch) -> np.ndarray:
+        """SS-RSRP per resource element [dBm] (U, C, B) of every SSB beam of every cell at step ``i`` of chunk
+        ``ch``, without the L1 error (the beam L1 values of the chunk without ``radio.l1_error_db``, but with the
+        site gains of the step); NaN for beam indices a cell does not have and for cells without beams."""
+        self._scanner_check()
+        ext = self.ext
+        g = ch.bg[i // ch.mp]                                                       # (U, C, B)
+        out = (ch.site_db[i][:, ext.cell_site][:, :, None] + ext.p0[None, :, None] + g) - ext.re_off[None, :, None]
+        out[:, (ext.n_beams[:, None] <= np.arange(ext.B)[None, :]) | ~self.has_b[:, None]] = np.nan
+        return out
+
+    def ssb_sinr_all_db(self, i, ch) -> np.ndarray:
+        """SS-SINR [dB] (U, C, B) of every SSB beam of every cell at step ``i`` of chunk ``ch``, as a scanner sees
+        it, with the engine's SS-SINR model with the cell in question in place of the serving one: the desired power
+        is that cell's beam; with ``radio.beams.ssb_sinr`` "ssb" a share ``ssb_overlap`` of the SSS resource elements
+        meets every other cell's SSB of the same index at full power through its beam of that index and the rest the
+        data-channel interference of the step (:meth:`_ssb_interference`); with "data" the data-channel interference
+        alone; noise of the cell's carrier.  For the serving cell and serving beam of a connected user this is the
+        SS-SINR that the engine monitors in that step.  The data-channel part uses the cell loads of the last
+        measurement instant (the engine's ``rc``); with ``ssb_overlap`` 1 it is not used.  NaN for beam indices a
+        cell does not have and for cells without beams."""
+        self._scanner_check()
+        ext = self.ext
+        ln = ch.lin[i]
+        totc = self._tot(ln, self.rc)                                               # (U, carriers)
+        g = ch.bg[i // ch.mp]                                                       # (U, C, B)
+        p = np.exp((ch.site_db[i][:, ext.cell_site][:, :, None] + ext.p0[None, :, None] + g) * LN10_10)
+        pt = np.ascontiguousarray(np.swapaxes(p, 1, 2))                            # (U, B, C): cells last
+        ov = self.ssb_ov
+        out = np.empty_like(p)
+        for c in range(self.M):
+            q = np.where(self.car[None, None, :] == self.car[c], pt, 0.0)          # interferers on the carrier
+            q[:, :, c] = 0.0
+            data = totc[:, self.car[c]] - self.rc[c] * ln[:, c]                     # (U,)
+            out[:, c, :] = p[:, c, :] / (ov * q.sum(-1) + (1.0 - ov) * data[:, None] + self.noise_c[c])
+        out = 10.0 * np.log10(out)
+        out[:, (ext.n_beams[:, None] <= np.arange(ext.B)[None, :]) | ~self.has_b[:, None]] = np.nan
+        return out
 
     # ------------------------------------------------------------------ UE receive beams (since 2.4.0)
     def _step_ln(self, i, ch):
@@ -292,11 +341,11 @@ class ExtEngine(Engine):
         super()._attach(u, cell, s, t)
         if self.rlm38:
             T = req.rlm_evaluation_periods(self.P.ssb_period_s, self._sweep_n(cell))
-            self.ao[u] = 1.0 - np.exp(-self.P.step_s / T[0])
-            self.ai[u] = 1.0 - np.exp(-self.P.step_s / T[1])
+            self.ao[u] = 1.0 - np.exp(-self.t_occ / T[0])
+            self.ai[u] = 1.0 - np.exp(-self.t_occ / T[1])
             if self.rlm_win:
-                self.wo.set_n(u, int(round(T[0] / self.P.step_s)))
-                self.wi.set_n(u, int(round(T[1] / self.P.step_s)))
+                self.wo.set_n(u, int(round(T[0] / self.t_occ)))
+                self.wi.set_n(u, int(round(T[1] / self.t_occ)))
         if self.beams and self.bfd_win is not None:          # BFD restarts on the new cell (2.12.0)
             self.bfd_win.set_n(u, int(self.n_bfd[cell]))
         if self.beams:
@@ -451,16 +500,18 @@ class ExtEngine(Engine):
         if self.rlm38:
             for u in range(self.U):
                 T = req.rlm_evaluation_periods(self.P.ssb_period_s, self._sweep_n(int(self.serv[u])))
-                self.ao[u] = 1.0 - np.exp(-self.P.step_s / T[0])
-                self.ai[u] = 1.0 - np.exp(-self.P.step_s / T[1])
+                self.ao[u] = 1.0 - np.exp(-self.t_occ / T[0])
+                self.ai[u] = 1.0 - np.exp(-self.t_occ / T[1])
                 if self.rlm_win:
-                    self.wo.set_n(u, int(round(T[0] / self.P.step_s)))
-                    self.wi.set_n(u, int(round(T[1] / self.P.step_s)))
+                    self.wo.set_n(u, int(round(T[0] / self.t_occ)))
+                    self.wi.set_n(u, int(round(T[1] / self.t_occ)))
         if self.beams:
             self.bfd_q[:] = s
             if self.bfd_win is not None:
                 for u in range(self.U):
                     self.bfd_win.set_n(u, int(self.n_bfd[int(self.serv[u])]))
+        if self.rep_win is not None:
+            self._l1_start()
 
     def advance(self, ch) -> None:
         import time
@@ -473,10 +524,14 @@ class ExtEngine(Engine):
         qo, qi = self.qo, self.qi
         simple = P.n310 == 1 and P.n311 == 1
         cnz = np.count_nonzero
+        l1ssb, occ = self.l1ssb, True
         for i in range(ch.n):
             k = ch.k0 + i
             t = k * dt
             self._i, self._ch = i, ch
+            if l1ssb:                                          # SSB occasion of the step (protocol.l1_model "ssb")
+                occ = self._occ = k % self.n_ssb == 0
+                self._l1_step(k)
             ln = self._step_ln(i, ch)
             totc = self._totc = self._tot(ln, self.rc)
             if self.lm:
@@ -515,6 +570,8 @@ class ExtEngine(Engine):
                 rl = self.rc_lm
                 if self.uniform:
                     sl = ls / (ln @ rl - rl[serv] * ls + self.noise)
+                    if l1ssb:
+                        ilm = ln @ rl - rl[serv] * ls + self.noise
                 else:
                     tl = self._tot(ln, rl)
                     ilm = tl[ar, self.car[serv]] - rl[serv] * ls_ref + self.noise_c[serv]
@@ -526,9 +583,13 @@ class ExtEngine(Engine):
                 ilm = self._ssb_interference(i, ch, ar, self.sb, ln, totc)
                 sl = ls / ilm
             ssb_q = sl                                          # quality of the serving beam's SSB (BFD-RS)
+            if l1ssb and occ:                                  # reported SS-SINR: the serving SSB at the occasion
+                self._l1_collect(ls, ilm)
             if self.beams:
                 sl = self._rlm_quality(i, ch, serv, sl, ilm, con)
-            if self.rlm_win:                                   # mean over the last T_Evaluate (2.12.0)
+            if not occ:                                        # no SSB in this step: the qualities are kept
+                pass
+            elif self.rlm_win:                                 # mean over the last T_Evaluate (2.12.0)
                 qo[:] = self.wo.push(sl)
                 qi[:] = self.wi.push(sl)
             else:
@@ -605,7 +666,10 @@ class ExtEngine(Engine):
             return
         counted = t >= self.t0c
         wm = None
-        if self.bfd_win is not None:                          # quality of every SSB beam of the serving cell (2.12.0)
+        occ = self._occ
+        if self.bfd_win is not None and not occ:              # no SSB in this step: the windows are kept
+            wm = self.bfd_win.sum / np.maximum(self.bfd_win.count, 1)[:, None]
+        elif self.bfd_win is not None:                        # quality of every SSB beam of the serving cell (2.12.0)
             ug = np.nonzero(hb)[0]
             B = self.bfd_win.tail[0]
             ur, br = np.repeat(ug, B), np.tile(np.arange(B), len(ug))
@@ -631,8 +695,9 @@ class ExtEngine(Engine):
                 self.trace_event(t, u, "beam_switch", serv[u], serv[u], float(self.sb[u]))
         # beam failure detection: quality of the BFD-RS averaged over T_Evaluate_BFD
         if wm is None:
-            a = self.a_bfd[serv]
-            self.bfd_q += np.where(hb, a * (ssb_q - self.bfd_q), 0.0)
+            if occ:                                           # one sample per SSB occasion (l1_model "ssb")
+                a = self.a_bfd[serv]
+                self.bfd_q += np.where(hb, a * (ssb_q - self.bfd_q), 0.0)
         else:                                                 # a new BFD-RS starts from its own last period
             self.bfd_q[hb] = wm[hb, self.sb[hb]]
         cfg = self.bcfg

@@ -177,6 +177,13 @@ DEFAULT_SOURCES: Dict[str, str] = {
     "protocol.rlm_eval": "fixed: qout_window_s and qin_window_s (the model of 1.x)",
     "protocol.rlm_filter": "exp: exponential filter with the evaluation periods as time constants (the model up to "
                            "2.11); 'window': the mean over the last T_Evaluate_out / T_Evaluate_in (TS 38.133 8.1.2.2)",
+    "protocol.l1_model": "step: every engine step is a sample of RLM and BFD (the model up to 2.12); 'ssb': samples "
+                         "only at the SSB occasions (TS 38.331 ssb-periodicityServingCell, TS 38.133 8.1.2.2, 8.5.2.2) "
+                         "and the reported SS-SINR over the measurement period (TS 38.215 5.1.5, TS 38.133 "
+                         "Tables 9.2.5.2-1/-2)",
+    "protocol.l1_sinr_error_db": "0: no error of the reported SS-SINR; with l1_model ssb the sigma of a Gaussian "
+                                 "error, one draw per measurement period (TS 38.133 Table 10.1.12.1.1-1 gives "
+                                 "+-3.0 dB without a confidence level)",
 }
 
 

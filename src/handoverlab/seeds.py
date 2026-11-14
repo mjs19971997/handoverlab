@@ -34,6 +34,9 @@ Purposes and the generators each one provides (in this order):
 ``perray``    key of the counter-based normals of the clusters and rays of the
               optional per-ray beam gains (``radio.beams.angular_spread``
               "per_ray")
+``l1``        error of the reported SS-SINR of the optional SSB-based L1
+              measurement model (``protocol.l1_sinr_error_db``), one normal
+              per user and measurement period, the same for every rule
 ============  ================================================================
 
 A further layer of the optional multi-carrier model (since 1.10.0) draws its
@@ -49,7 +52,8 @@ import numpy as np
 
 _PURPOSE = {"world": 3, "map": 11, "radio": 29, "rule": 71, "penetration": 97, "traffic": 101, "beams": 113,
             "ntn": 127, "fading": 131, "harq": 137, "o2i": 139,
-            "ue_beams": 149, "rlm": 151, "los": 157, "spread": 163, "blockage": 167, "perray": 173}
+            "ue_beams": 149, "rlm": 151, "los": 157, "spread": 163, "blockage": 167, "perray": 173,
+            "l1": 179}
 _STRIDE = 1000003
 
 

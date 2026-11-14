@@ -423,6 +423,39 @@ failures in every reported setting of the urban macro card, the default from 1.4
 at 15-25 and 30-50 km/h (T310 radio-link failures; with beam failure detection on, mostly at the preamble limit of
 beam failure recovery). Not defaults.
 
+### SSB-based L1 measurement model (`protocol.l1_model`)
+
+By default every 10 ms step is a sample of radio link monitoring and beam failure detection. A real UE measures
+the SSB, which a cell sends once per `ssb-periodicityServingCell` (TS 38.331; 5-160 ms, 20 ms in HandoverLab by
+default, `protocol.ssb_period_s`). With `protocol.l1_model: ssb` (off by default):
+
+* only the SSB occasions are samples: the steps k with k mod n_ssb = 0, n_ssb = round(`ssb_period_s` / `step_s`),
+  with one phase for all cells (TDD cells are synchronised within 3 us, TS 38.133 clause 7.4). The window filters
+  hold round(T_Evaluate / T_SSB) samples (at T_SSB 20 ms in FR1: RLM out 10, in 5, BFD 5) and the exponential
+  filters weigh each occasion with 1 - exp(-T_SSB / T_Evaluate). Indication instants, N310 / N311, T310 and the
+  restarts on a new cell, TCI switch or beam recovery do not change;
+* every engine keeps the reported SS-SINR of the serving SSB (the TCI beam with beams), `engine.rep_sinr_db` (U,):
+  the linear mean of the desired power over the linear mean of noise plus interference, both over the occasions of
+  the last intra-frequency measurement period (TS 38.215 5.1.5; TS 38.133 Tables 9.2.5.2-1 and -2: 200 ms in FR1,
+  480 ms in FR2 at T_SMTC 20 ms), restarted on a new cell; NaN while the user is not connected. Nothing in the
+  engine acts on it: it is the value a UE would report (a recorder reads it, for example from a wrapper of
+  `engine.proc.step`);
+* `protocol.l1_sinr_error_db` adds a zero-mean Gaussian error [dB] to the reported SS-SINR, one draw per user and
+  measurement period from the random-stream purpose `l1`, the same for every rule. TS 38.133 Tables
+  10.1.12.1.1-1 and 10.1.13.1.1-1 give +-3.0 dB without a confidence level, so the standard deviation is an
+  assumption (3.0 / 1.645 = 1.82 dB reads the limit as a two-sided 90 % bound).
+
+```yaml
+protocol: {l1_model: ssb, l1_sinr_error_db: 1.82}
+```
+
+`ssb_period_s` must then be one of 0.005, 0.01, 0.02, 0.04, 0.08, 0.16 and a multiple of `step_s` (or below it,
+then every step is an occasion). The option is engine-only (variants that differ only in it share their radio
+samples); it uses the NumPy step loop and is not available with `protocol.dc`, `protocol.ns3_oos_rx` or
+`radio.fast_fading`. For a scanner view, `ExtEngine.ssb_sinr_all_db(i, ch)` and `ssb_rsrp_all_dbm(i, ch)` give the
+SS-SINR and SS-RSRP of every SSB beam of every cell at step `i` of a radio chunk, with the engine's SS-SINR model
+and the cell in question in place of the serving one.
+
 ### Measurement detail of the TS 38.133 periods (`protocol.meas_detail`, since 2.10.0)
 
 With `protocol.meas_periods: ts38133` every cell's L1 result is the average over its measurement period.
@@ -584,6 +617,8 @@ output: results/metrics.csv
 | | `fr2_power_class` | `3` | FR2 UE power class: sets M_meas of TS 38.133 9.2.5.1 and 9.3.4 (1.10.0) |
 | | `rlm_eval` | `fixed` | `ts38133` (1.10.0): Qout / Qin windows from TS 38.133 Tables 8.1.2.2-1/-2 for the serving cell's frequency range (FR2: 1.6 s / 0.8 s at T_SSB 20 ms) instead of `qout_window_s` / `qin_window_s` |
 | | `rlm_filter` | `exp` | `window` (2.12.0): the Qout / Qin qualities as the means over the last T_Evaluate_out / T_Evaluate_in (TS 38.133 8.1.2.2) instead of the exponential filter with those time constants; not with `dc` (see [Window filters](#window-filters-of-link-monitoring-and-beam-failure-detection-since-2120)) |
+| | `l1_model` | `step` | `ssb`: link monitoring and beam failure detection sampled at the SSB occasions only, and the reported SS-SINR over the TS 38.133 measurement period (`engine.rep_sinr_db`); see [SSB-based L1 measurement model](#ssb-based-l1-measurement-model-protocoll1_model) |
+| | `l1_sinr_error_db` | 0 | with `l1_model: ssb`: standard deviation [dB] of a Gaussian error of the reported SS-SINR, one draw per measurement period |
 | | `dc` | `null` | (2.3.0) dual connectivity, NR-DC of TS 37.340: `{scg_layer, add_thresh_dbm, add_ttt_s, change_off_db, change_ttt_s, release_thresh_dbm, release_ttt_s, prep_s, exec_s, on_mcg_ho}` with defaults first layer, `-110`, `0.16`, `3`, `0.16`, `-120`, `0.16`, `protocol.prep_s`, `protocol.exec_s`, `keep`: an SCG on the cells of one layer next to the MCG ([guide](guides/dual-connectivity.md)) |
 | | `ns3_oos_rx`, `ns3_ins_rx`, `ns3_ctrl_hz`, `ns3_ctrl_per_ue_hz` | `null`, `100`, `206`, `16.5` | (2.7.0) link monitoring as ns-3 / 5G-LENA v5.1 implements it, not 3GPP: out-of-sync after `ns3_oos_rx` consecutive control receptions below Qout, in-sync after `ns3_ins_rx` above Qin while T310 runs, at `ns3_ctrl_hz` + `ns3_ctrl_per_ue_hz` x (users of the cell) receptions per second; `null`: the 3GPP model; base engine only; DAPS source-link monitoring is not applied with it; used by `NS3_LIKE_SETTING`, not validated ([calibration](calibration.md#the-ns-3-like-setting-270)) |
 | | `rlm_interference`, `rlm_rs_type`, `rlm_ssb_overlap`, `rlm_bg_se` | `static`, `ssb`, `1`, `2` | (2.8.0) optional, off by default: `dynamic` takes the link-monitoring SINR over the RLM-RS resource elements (TS 38.215 5.1.5, 5.1.6; TS 38.133 A.6.5.1.1 NOTE 3) with every neighbour's activity of the step: background FTP bursts (time-varying interference, TR 36.814 A.2.1.3; Poisson arrivals, Table A.2.1.3.1-1, TR 36.872 A.1.1) of `traffic.ftp_file_bytes` at a resource utilisation equal to the cell's background load, sent at `rlm_bg_se` bit/s/Hz (an assumption), plus the share used by the simulated users; `rlm_rs_type` (SSB or CSI-RS, TS 38.133 8.1.1): `csi-rs` -- the CSI-RS sees that activity; `ssb` -- a share `rlm_ssb_overlap` of the SSB meets the neighbours' SSBs, sent whatever the load (1: a synchronous network with the same SSB positions; 3GPP does not say whether neighbour SSBs overlap, TS 38.133 7.7.1); replaces `lm_load` (needs `lm_load: null`, `lm_load_per_ue: 0`); base engine only; a sensitivity option, not validated ([calibration](calibration.md#dynamic-interference-on-link-monitoring)) |

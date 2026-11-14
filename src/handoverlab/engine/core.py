@@ -7,7 +7,25 @@ interference are coupled through the users' serving cells.  The engine draws
 no random numbers, so two rules run on the same samples differ only through
 their decisions.  (The optional dynamic interference on link monitoring,
 ``protocol.rlm_interference``, draws background bursts from its own stream of
-the run seed; they do not depend on the rule, so this still holds.)
+the run seed; they do not depend on the rule, so this still holds.  So does the
+error of the reported SS-SINR of ``protocol.l1_model: ssb``, drawn from the
+``l1`` stream with a fixed shape on a fixed time grid.)
+
+SSB-based L1 measurement model (``protocol.l1_model: ssb``, off by default)
+    Radio-link monitoring (and, in :class:`~handoverlab.engine.extended.ExtEngine`,
+    beam failure detection) takes samples only at the SSB occasions, the steps
+    ``k`` with ``k mod n_ssb = 0``, ``n_ssb = round(ssb_period_s / step_s)``:
+    one phase for all cells, as the cells of a TDD network are synchronised
+    within 3 us (TS 38.133 7.4) and transmit their SSB bursts with the period
+    ``ssb-periodicityServingCell`` (TS 38.331).  The window filters hold
+    round(T_Evaluate / T_SSB) samples and the exponential filters weigh each
+    occasion with 1 - exp(-T_SSB / T_Evaluate) (TS 38.133 8.1.2.2, 8.5.2.2);
+    indication instants, counters and timers are unchanged.  The engine also
+    keeps the reported SS-SINR of the serving SSB (:attr:`Engine.rep_sinr_db`):
+    TS 38.215 5.1.5 defines it as the linear average of the SSS power over the
+    linear average of noise plus interference, here over the occasions of the
+    last intra-frequency measurement period (TS 38.133 Tables 9.2.5.2-1/-2,
+    Kp = CSSF = K_layer1 = 1, T_SMTC = ``ssb_period_s``), restarted on a new cell.
 
 Per step
     1. end of an execution (join the target if its SINR is at least Qout,
@@ -161,12 +179,13 @@ def rlm_kernel(engine):
     """The compiled step kernel if ``run.backend`` is ``"numba"`` and it covers the engine's monitoring, else None.
 
     It covers N310 = N311 = 1 without the monitoring load options (``protocol.lm_load``,
-    ``protocol.rlm_interference: dynamic``); other settings and debug mode use the NumPy path.
+    ``protocol.rlm_interference: dynamic``), the window filters and the SSB-occasion model
+    (``protocol.l1_model: ssb``); other settings and debug mode use the NumPy path.
     """
     sc = engine.world.scenario
     P = sc.protocol
     if (getattr(sc.run, "backend", "numpy") != "numba" or engine.lm or P.n310 != 1 or P.n311 != 1
-            or engine.cnt or engine.dyn or getattr(engine, "rlm_win", False)):
+            or engine.cnt or engine.dyn or getattr(engine, "rlm_win", False) or getattr(engine, "l1ssb", False)):
         return None
     if engine.std and engine.daps_mon:
         return None                     # the source link of DAPS during T304: the NumPy path
@@ -209,8 +228,14 @@ class Engine:
         # monitored while T304 runs (TS 38.331 5.3.10.1); both since 2.1.0
         self.ind_steps = max(1, int(round(max(0.01, P.ssb_period_s) / P.step_s))) if self.std else 1
         self.daps_mon = False
-        self.ao = 1.0 - np.exp(-P.step_s / P.qout_window_s)
-        self.ai = 1.0 - np.exp(-P.step_s / P.qin_window_s)
+        # protocol.l1_model "ssb": samples of link monitoring only at the SSB occasions, every n_ssb steps (one
+        # global phase: synchronised cells, TS 38.133 7.4); t_occ is the time between two samples (the step
+        # otherwise; an SSB period below the step is sampled once per step)
+        self.l1ssb = getattr(P, "l1_model", "step") == "ssb"
+        self.n_ssb = max(1, int(round(P.ssb_period_s / P.step_s))) if self.l1ssb else 1
+        self.t_occ = self.n_ssb * P.step_s if self.l1ssb else P.step_s
+        self.ao = 1.0 - np.exp(-self.t_occ / P.qout_window_s)
+        self.ai = 1.0 - np.exp(-self.t_occ / P.qin_window_s)
         self.qout = 10 ** (P.qout_db / 10.0)
         self.qin = 10 ** (P.qin_db / 10.0)
         self.noise = 10 ** (R.noise_dbm / 10.0)
@@ -288,10 +313,16 @@ class Engine:
         self.rlm_win = getattr(P, "rlm_filter", "exp") == "window"
         if self.rlm_win:
             from .window import WindowMean
-            n_o = max(1, int(round(P.qout_window_s / P.step_s)))
-            n_i = max(1, int(round(P.qin_window_s / P.step_s)))
+            n_o = max(1, int(round(P.qout_window_s / self.t_occ)))
+            n_i = max(1, int(round(P.qin_window_s / self.t_occ)))
             self.wo = WindowMean(np.full(U, n_o), n_o)
             self.wi = WindowMean(np.full(U, n_i), n_i)
+        # reported SS-SINR of protocol.l1_model "ssb" (TS 38.215 5.1.5): per user the desired power and the noise
+        # plus interference of the serving SSB at the occasions of the last measurement period
+        self.rep_win = None
+        if self.l1ssb:
+            from ..requirements import intra_meas_period
+            self._l1_periods(np.full(self.M, intra_meas_period(R.carrier_ghz, P.ssb_period_s, P.fr2_power_class)))
         # ns-3-like link monitoring (protocol.ns3_oos_rx): receptions counted below Qout / above Qin
         self.cnt = P.ns3_oos_rx is not None
         self.c_o = np.zeros(U); self.c_i = np.zeros(U)
@@ -333,6 +364,63 @@ class Engine:
     def meas(self) -> np.ndarray:
         """L3-filtered RSRP (U, M) [dBm]."""
         return self.l3.value
+
+    # ------------------------------------------------------------------ SSB-based L1 model (protocol.l1_model)
+    def _l1_periods(self, t_meas) -> None:
+        """Measurement period [s] of every cell (M,) for the reported SS-SINR: the window of a user served by cell
+        ``c`` holds the occasions of ``t_meas[c]``; its error is drawn anew every ``t_meas[c]`` on the global step
+        grid (one draw per user and period for each distinct period, whoever the user is served by)."""
+        from .window import WindowMean
+        P = self.P
+        self.t_rep_c = np.asarray(t_meas, dtype=float)
+        self.n_rep_c = np.maximum(1, np.rint(self.t_rep_c / self.t_occ)).astype(int)        # occasions per period
+        self.p_rep_c = np.maximum(1, np.rint(self.t_rep_c / P.step_s)).astype(int)          # steps per period
+        n = int(self.n_rep_c.max())
+        self.rep_win = WindowMean(np.full(self.U, n), n, (2,))
+        self.l1_sigma = float(P.l1_sinr_error_db)
+        self.l1_groups = sorted(set(int(p) for p in self.p_rep_c))
+        self.l1_z = {p: np.zeros(self.U) for p in self.l1_groups}
+        self.l1_rng = streams(self.world.seed, "l1", 1)[0] if self.l1_sigma > 0.0 else None
+        self.l1_drawn = False
+
+    def _l1_start(self) -> None:
+        """Every user's window of the reported SS-SINR starts on its first serving cell."""
+        for u in range(self.U):
+            self.rep_win.set_n(u, int(self.n_rep_c[self.serv[u]]))
+
+    def _l1_step(self, k) -> None:
+        """Start of step ``k``: new error draws at the period boundaries (the same for every rule and runner)."""
+        if self.l1_rng is None:
+            return
+        for p in self.l1_groups:                               # sorted: a fixed order of the draws
+            if k % p == 0 or not self.l1_drawn:
+                self.l1_z[p] = self.l1_rng.standard_normal(self.U)
+        self.l1_drawn = True
+
+    def _l1_collect(self, des, ni) -> None:
+        """An SSB occasion: desired power ``des`` (U,) and noise plus interference ``ni`` (U,) [mW] of the serving
+        SSB enter the window of every connected user."""
+        self.rep_win.push(np.stack([des, ni], axis=-1), self.state == CONNECTED)
+
+    @property
+    def rep_sinr_db(self) -> Optional[np.ndarray]:
+        """Reported SS-SINR (U,) [dB] with ``protocol.l1_model: ssb`` (None otherwise): the linear mean of the
+        serving SSB's desired power over the linear mean of its noise plus interference, both over the occasions
+        of the last measurement period since the user joined its cell (TS 38.215 5.1.5; TS 38.133 Tables
+        9.2.5.2-1/-2), plus the error of ``protocol.l1_sinr_error_db`` of the current period; NaN while the user
+        is not connected or before its first occasion on the cell."""
+        if self.rep_win is None:
+            return None
+        s, c = self.rep_win.sum, self.rep_win.count
+        ok = (c > 0) & (self.state == CONNECTED)
+        out = np.full(self.U, np.nan)
+        out[ok] = 10.0 * np.log10(s[ok, 0] / s[ok, 1])
+        if self.l1_rng is not None:
+            pu = self.p_rep_c[self.serv]
+            for p in self.l1_groups:
+                m = ok & (pu == p)
+                out[m] += self.l1_sigma * self.l1_z[p][m]
+        return out
 
     # ------------------------------------------------------------------ attempts and outcomes
     def _event(self, t_att, t_x, t_end, u, kind, src, tgt, outcome, cause, dwell, gain, npr, oe, counted):
@@ -449,6 +537,8 @@ class Engine:
         if self.rlm_win:                                # the evaluation restarts on the new cell
             self.wo.reset(u)
             self.wi.reset(u)
+        if self.rep_win is not None:                    # so does the reported SS-SINR (l1_model "ssb")
+            self.rep_win.set_n(u, int(self.n_rep_c[cell]))
         self.n_o[u] = self.n_i[u] = 0
         self.c_o[u] = self.c_i[u] = 0.0
         if self.P.rlm_holdoff_s > 0 and t is not None:
@@ -695,6 +785,8 @@ class Engine:
             s = ls / (ln @ self.rc_lm - self.rc_lm[self.serv] * ls + self.noise)
         self.qo[:] = s
         self.qi[:] = s
+        if self.rep_win is not None:
+            self._l1_start()
 
     def advance(self, ch) -> None:
         """Simulate the steps of one radio chunk."""
@@ -712,9 +804,13 @@ class Engine:
         if kern is not None:                               # 2-D views for the kernel (one engine = one row)
             v = (state[None], qo[None], qi[None], run[None], self.t310[None], self.k310[None], self.rlm_t0[None])
             t310_lim = P.t310_s - EPS
+        l1ssb, occ = self.l1ssb, True
         for i in range(ch.n):
             k = ch.k0 + i
             t = k * dt
+            if l1ssb:                                      # SSB occasion of the step (protocol.l1_model "ssb")
+                occ = k % self.n_ssb == 0
+                self._l1_step(k)
             ln = ch.lin[i]
             tot = ln @ self.rc
             if self.lm:
@@ -762,12 +858,17 @@ class Engine:
                 sl = ls / (ln @ rl - rl[serv] * ls + noise)
             else:
                 sl = sinr
-            if self.rlm_win:                               # mean over the last T_Evaluate (2.12.0)
+            if not occ:                                    # no SSB in this step: the qualities are kept
+                pass
+            elif self.rlm_win:                             # mean over the last T_Evaluate (2.12.0)
                 qo[:] = self.wo.push(sl)
                 qi[:] = self.wi.push(sl)
             else:
                 qo += ao * (sl - qo)
                 qi += ai * (sl - qi)
+            if l1ssb and occ:                              # reported SS-SINR: the serving SSB at the occasion
+                rl = self.rc_lm if self.lm else self.rc
+                self._l1_collect(ls, (ln @ rl if self.lm else tot) - rl[serv] * ls + noise)
             if self.cnt:                                   # ns-3-like link monitoring (not 3GPP)
                 rx = ctrl_rate(P, serv, con, self.M) * dt
                 start = rlm_count(P, sl, qout, qin, run, self.c_o, self.c_i, self.n_o, self.n_i, con,

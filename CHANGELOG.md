@@ -7,6 +7,34 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+No change of defaults or results: the new option is off by default and every golden fingerprint is unchanged.
+
+### Added
+
+- `protocol.l1_model: ssb` (default `step`, the model up to 2.12): an SSB-based L1 measurement model.
+  Radio link monitoring and beam failure detection take samples only at the SSB occasions, the steps k with
+  k mod n_ssb = 0, n_ssb = round(`ssb_period_s` / `step_s`), with one phase for all cells (TS 38.133 7.4:
+  synchronised TDD cells; TS 38.331 `ssb-periodicityServingCell`). The window filters hold round(T_Evaluate /
+  T_SSB) samples (RLM out 10, in 5, BFD 5 at T_SSB 20 ms in FR1) and the exponential filters weigh each occasion
+  with 1 - exp(-T_SSB / T_Evaluate) (TS 38.133 8.1.2.2, 8.5.2.2); indication instants, N310 / N311, T310, the
+  hold-off and the restarts on a new cell, TCI switch or recovery are those of the step model. Every engine also
+  keeps the reported SS-SINR of the serving SSB (the TCI beam with beams), `Engine.rep_sinr_db`: the linear mean
+  of the desired power over the linear mean of noise plus interference, both over the occasions of the last
+  intra-frequency measurement period (TS 38.215 5.1.5; TS 38.133 Tables 9.2.5.2-1/-2 with Kp = CSSF =
+  K_layer1 = 1 and T_SMTC = `ssb_period_s`: 200 ms in FR1, 480 ms in FR2 at 20 ms), restarted on a new cell.
+  `ssb_period_s` must then be a value of `ssb-periodicityServingCell` (5-160 ms) and a multiple of `step_s` or
+  below it. The option is engine-only (shared radio works across it); the compiled monitoring kernel and the
+  batched engine fall back to the NumPy step loop; not with `protocol.dc`, `protocol.ns3_oos_rx` or
+  `radio.fast_fading`.
+- `protocol.l1_sinr_error_db` (with `l1_model: ssb`, default 0): a zero-mean Gaussian error in dB of the
+  reported SS-SINR, one draw per user and measurement period on a fixed time grid, from the new random-stream
+  purpose `l1`, so every rule sees the same draws and no other stream changes. TS 38.133 Tables 10.1.12.1.1-1 and
+  10.1.13.1.1-1 give +-3.0 dB (SSB Es/Iot >= -3 dB) without a confidence level.
+- `ExtEngine.ssb_sinr_all_db(i, ch)` and `ExtEngine.ssb_rsrp_all_dbm(i, ch)`: the SS-SINR [dB] and SS-RSRP per
+  resource element [dBm] of every SSB beam of every cell at a step, as a scanner sees them, with the engine's
+  SS-SINR model (`radio.beams.ssb_sinr`, `ssb_overlap`) with the cell in question in place of the serving one;
+  for the serving cell and beam the SS-SINR equals the one the engine monitors.
+
 ## [2.12.0] - 2026-11-12
 
 No change of defaults or results: three new documented options, all off by default, and every golden fingerprint is

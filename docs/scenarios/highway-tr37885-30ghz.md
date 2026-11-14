@@ -112,6 +112,8 @@ Values in **bold** differ from the HandoverLab defaults.
 | `protocol.sdu_bytes` | none | assumption (SDU size for the SDU counts; unset: packet_bytes or 1500 bytes) |
 | `protocol.meas_detail` | 2x | 2x: the chain up to 2.9.0; '3gpp': F_0 = M_1 (TS 38.331 5.5.3.2) and per-beam averaging over the period (TS 38.300 9.2.4); with meas_periods ts38133 only |
 | `protocol.rlm_filter` | exp | exp: exponential filter with the evaluation periods as time constants (the model up to 2.11); 'window': the mean over the last T_Evaluate_out / T_Evaluate_in (TS 38.133 8.1.2.2) |
+| `protocol.l1_model` | step | step: every engine step is a sample of RLM and BFD (the model up to 2.12); 'ssb': samples only at the SSB occasions (TS 38.331 ssb-periodicityServingCell, TS 38.133 8.1.2.2, 8.5.2.2) and the reported SS-SINR over the measurement period (TS 38.215 5.1.5, TS 38.133 Tables 9.2.5.2-1/-2) |
+| `protocol.l1_sinr_error_db` | 0 | 0: no error of the reported SS-SINR; with l1_model ssb the sigma of a Gaussian error, one draw per measurement period (TS 38.133 Table 10.1.12.1.1-1 gives +-3.0 dB without a confidence level) |
 | `protocol.rrc_detail` | 3gpp |  |
 | `protocol.ns3_oos_rx` | none | off by default (3GPP model); imitates ns-3 / 5G-LENA v5.1 (NrUePhy NumQoutEvalSf: 200 control receptions), not 3GPP |
 | `protocol.ns3_ins_rx` | 100 | ns-3 / 5G-LENA v5.1 (NrUePhy NumQinEvalSf: 100 control receptions); with ns3_oos_rx only |
