@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-No change of defaults or results: the new option is off by default and every golden fingerprint is unchanged.
+No change of defaults or results: the new options are off by default and every golden fingerprint is unchanged.
 
 ### Added
 
@@ -34,6 +34,26 @@ No change of defaults or results: the new option is off by default and every gol
   resource element [dBm] of every SSB beam of every cell at a step, as a scanner sees them, with the engine's
   SS-SINR model (`radio.beams.ssb_sinr`, `ssb_overlap`) with the cell in question in place of the serving one;
   for the serving cell and beam the SS-SINR equals the one the engine monitors.
+- `radio.beams.ssb_index_map: random` (default `same`, the model up to 2.12): with `ssb_sinr: ssb` every cell maps
+  its SSB indices to its beams by a fixed permutation of its own, drawn once per run from the new random-stream
+  purpose `ssb_map`; the neighbour beam that meets the serving SSB is the one that carries the serving SSB's index
+  in that neighbour (SSB indices and the transmitted set are defined per cell: TS 38.213 4.1, TS 38.331
+  `ssb-PositionsInBurst`). Engine-only (added to `ENGINE_BEAM_KEYS`); also in the scanner view. Needs
+  `ssb_sinr: ssb`, `ssb_overlap` > 0 and `n_ssb` >= 2.
+- `radio.tx_evm_pct` (default 0): transmitter EVM [%], 0-17.5 (TS 38.104 6.5.2.2, Table 6.5.2.2-1: 17.5 % QPSK
+  to 3.5 % 256QAM for BS types 1-C and 1-H). Every SINR of a link from a cell (SS-SINR, RLM and BFD samples, the
+  reported SS-SINR, execution and recovery SINR, data SINR, scanner view) gets (EVM / 100)^2 times the desired
+  power added to noise plus interference: a floor of 29.1 dB at 3.5 %. Engine-only: the new
+  `simulate.ENGINE_RADIO_KEYS` lists the `radio` keys that `radio_key` leaves out. The compiled monitoring kernel
+  and the batched engine fall back to the NumPy step loop; not with `protocol.dc`.
+- `radio.ue_pattern: tr38901_handheld` (default `none`): the handheld UT of TR 38.901 V19.5.0 clause 7.3, two
+  elements of Table 7.3-2 (125 deg, 22.5 dB, 5.3 dBi) at the short-edge centres of the 15 cm x 7 cm device
+  (locations 4 and 8, orientations of Table A.6-1), the device at Omega_UT,alpha ~ U(0, 360) deg per user (new
+  random-stream purpose `handheld`), Omega_UT,beta = 45 deg, Omega_UT,gamma = 0 (rotation of Eq. 7.1-2). The gain
+  of a link is the mean of the two linear element gains towards the geometric direction of the site, held over
+  the L1 period, and enters the site gain (RSRP, SINR desired and interference, data, every beam and layer).
+  Replaces `radio.ue_gain_db` (must be 0); not with UE receive beams or NTN. Part of the radio key.
+  `channel.antenna.handheld_ue_gain_db` gives the gain.
 
 ## [2.12.0] - 2026-11-12
 

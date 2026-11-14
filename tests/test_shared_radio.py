@@ -19,7 +19,8 @@ import pytest
 
 import handoverlab as hl
 from handoverlab.config import DcConfig, ProtocolConfig
-from handoverlab.simulate import ENGINE_BEAM_KEYS, RADIO_PROTOCOL_KEYS, radio_key, run_shared, simulate_variants
+from handoverlab.simulate import (ENGINE_BEAM_KEYS, ENGINE_RADIO_KEYS, RADIO_PROTOCOL_KEYS, radio_key, run_shared,
+                                  simulate_variants)
 from handoverlab.studies import StudyStore, load_study, run_study
 
 SRC = os.path.dirname(os.path.abspath(hl.__file__))
@@ -69,7 +70,7 @@ def _check_shared(scenarios, seed=5, rules=RULES, log_events="full", **kw):
 
 # ---------------------------------------------------------------------------------------------- the sharing rule
 def _engine_only_names():
-    names = set(ENGINE_BEAM_KEYS) | {f.name for f in dataclasses.fields(DcConfig)}
+    names = set(ENGINE_BEAM_KEYS) | set(ENGINE_RADIO_KEYS) | {f.name for f in dataclasses.fields(DcConfig)}
     names |= {f.name for f in dataclasses.fields(ProtocolConfig)} - set(RADIO_PROTOCOL_KEYS)
     return names
 

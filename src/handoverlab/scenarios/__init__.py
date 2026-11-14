@@ -119,6 +119,10 @@ DEFAULT_SOURCES: Dict[str, str] = {
                           "with rlm_interference dynamic only",
     "radio.penetration_db": "off by default; TR 38.901 clause 7.4.3.2: 9 dB in a standard car",
     "radio.penetration_sd_db": "off by default; TR 38.901 clause 7.4.3.2: 5 dB in a standard car",
+    "radio.tx_evm_pct": "off by default (0: no transmitter error); TS 38.104 Table 6.5.2.2-1: EVM 3.5 % for 256QAM "
+                        "(17.5 % QPSK) as an error term on every SINR of a link from a cell",
+    "radio.ue_pattern": "none: the gain ue_gain_db on every link; 'tr38901_handheld': two elements of TR 38.901 "
+                        "Table 7.3-2 on a handheld device of clause 7.3 (Omega_UT,beta 45 deg)",
     "radio.o2i_model": "low: TR 38.901 Table 7.4.3-2 (applies to the users of an indoor speed group only)",
     "radio.o2i_d_in_max_m": "unset: TR 38.901 clause 7.4.3.1 (25 m UMa/UMi, 10 m RMa, SMa 10 m / 25 m)",
     "radio.building_los": "true: buildings block the links of street-level sites",

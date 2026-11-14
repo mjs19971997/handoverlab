@@ -51,6 +51,8 @@ Values in **bold** differ from the HandoverLab defaults.
 | `radio.l1_error_db` | 1 | assumption (error of one L1 RSRP sample) |
 | `radio.penetration_db` | 0 | off by default; TR 38.901 clause 7.4.3.2: 9 dB in a standard car |
 | `radio.penetration_sd_db` | 0 | off by default; TR 38.901 clause 7.4.3.2: 5 dB in a standard car |
+| `radio.tx_evm_pct` | 0 | off by default (0: no transmitter error); TS 38.104 Table 6.5.2.2-1: EVM 3.5 % for 256QAM (17.5 % QPSK) as an error term on every SINR of a link from a cell |
+| `radio.ue_pattern` | none | none: the gain ue_gain_db on every link; 'tr38901_handheld': two elements of TR 38.901 Table 7.3-2 on a handheld device of clause 7.3 (Omega_UT,beta 45 deg) |
 | `radio.energy_p0_w` | 56 | EARTH model, micro base station (Auer et al. 2011, Table 2): 56 W |
 | `radio.energy_slope` | 2.6 | EARTH model, micro base station (Auer et al. 2011, Table 2): 2.6 |
 | `radio.energy_ntrx` | 2 | EARTH model, micro base station (Auer et al. 2011, Eq. 1 and Table 2): 2 transceivers |

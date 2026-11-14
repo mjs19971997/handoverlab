@@ -38,6 +38,13 @@ What changes against :class:`Engine`
   re-establishment completes; the desired power, radio-link monitoring, beam
   failure detection and recovery and the interference of every co-channel
   cell carry the gain of that beam towards the transmitting site.
+* SSB index map (``radio.beams.ssb_index_map`` "random", off by default):
+  with ``ssb_sinr`` "ssb" every cell maps its SSB indices to its beams by a
+  fixed permutation of its own, so the neighbour beam that meets the serving
+  SSB is the one carrying the same SSB index in that neighbour.
+* Transmitter error (``radio.tx_evm_pct``, off by default, also in
+  :class:`~handoverlab.engine.core.Engine`): every SINR of a link from a cell
+  has (EVM / 100)^2 times its desired power added to noise plus interference.
 """
 from __future__ import annotations
 
@@ -102,6 +109,21 @@ class ExtEngine(Engine):
         b0 = self.bcfg[0]
         self.ssb_int = bool(self.beams and b0 is not None and b0.ssb_sinr == "ssb")
         self.ssb_ov = float(b0.ssb_overlap) if self.ssb_int else 0.0
+        # radio.beams.ssb_index_map "random" (off by default): every cell's own fixed permutation of its SSB indices
+        # over its beams, drawn once per run from the stream "ssb_map" (the same for every rule); ssb_map[c, k] is the
+        # beam of cell c that carries SSB index k, ssb_inv[c, b] the SSB index of beam b of cell c
+        self.ssb_map = self.ssb_inv = None
+        if self.ssb_int and getattr(b0, "ssb_index_map", "same") == "random":
+            from ..seeds import streams
+            rng = streams(world.seed, "ssb_map", 1)[0]
+            B = int(ext.B)
+            imap = np.tile(np.arange(B), (M, 1))
+            for c in range(M):
+                n = int(ext.n_beams[c])
+                imap[c, :n] = rng.permutation(n)
+            inv = np.empty_like(imap)
+            inv[np.arange(M)[:, None], imap] = np.arange(B)[None, :]
+            self.ssb_map, self.ssb_inv = imap, inv
         self.dt_ = self.t_occ                                # time between two BFD / RLM samples
         # RLM evaluation windows (per user: they depend on the serving cell's frequency range)
         self.rlm38 = P.rlm_eval == "ts38133"
@@ -229,10 +251,15 @@ class ExtEngine(Engine):
         """Interference and noise [mW] on the SSS resource elements of SSB index ``beams`` (n,) at ``users`` (n,)
         in step ``i`` (``radio.beams.ssb_sinr`` "ssb", since 2.9.0; one carrier): the share ``ssb_overlap`` meets
         the other cells' SSBs of that index at full power through their beams of that index, the rest the
-        data-channel interference of the step."""
+        data-channel interference of the step.  With ``ssb_index_map`` "random" the interfering beam of cell c' is the
+        one that carries, in c', the SSB index of the serving beam in the serving cell."""
         ext = self.ext
         c = self.serv[users]
-        g = ch.bg[i // ch.mp][users[:, None], np.arange(self.M)[None, :], beams[:, None]]              # (n, M)
+        if self.ssb_map is None:
+            g = ch.bg[i // ch.mp][users[:, None], np.arange(self.M)[None, :], beams[:, None]]          # (n, M)
+        else:
+            ib = self.ssb_map[np.arange(self.M)[None, :], self.ssb_inv[c, beams][:, None]]           # (n, M)
+            g = ch.bg[i // ch.mp][users[:, None], np.arange(self.M)[None, :], ib]
         p = np.exp((ch.site_db[i][users[:, None], ext.cell_site[None, :]] + ext.p0[None, :] + g) * LN10_10)
         p[np.arange(len(users)), c] = 0.0
         data = totc[users, self.car[c]] - self.rc[c] * ln[users, c]
@@ -264,22 +291,30 @@ class ExtEngine(Engine):
         data-channel interference of the step (:meth:`_ssb_interference`); with "data" the data-channel interference
         alone; noise of the cell's carrier.  For the serving cell and serving beam of a connected user this is the
         SS-SINR that the engine monitors in that step.  The data-channel part uses the cell loads of the last
-        measurement instant (the engine's ``rc``); with ``ssb_overlap`` 1 it is not used.  NaN for beam indices a
-        cell does not have and for cells without beams."""
+        measurement instant (the engine's ``rc``); with ``ssb_overlap`` 1 it is not used.  With
+        ``radio.beams.ssb_index_map`` "random" the interfering beams are those of the SSB index of the beam in
+        question (as in :meth:`_ssb_interference`); with ``radio.tx_evm_pct`` the transmitter error term is added.
+        NaN for beam indices a cell does not have and for cells without beams."""
         self._scanner_check()
         ext = self.ext
         ln = ch.lin[i]
         totc = self._tot(ln, self.rc)                                               # (U, carriers)
         g = ch.bg[i // ch.mp]                                                       # (U, C, B)
         p = np.exp((ch.site_db[i][:, ext.cell_site][:, :, None] + ext.p0[None, :, None] + g) * LN10_10)
-        pt = np.ascontiguousarray(np.swapaxes(p, 1, 2))                            # (U, B, C): cells last
+        if self.ssb_map is None:
+            pt = np.ascontiguousarray(np.swapaxes(p, 1, 2))                        # (U, B, C): cells last
+        else:                                                                       # by SSB index k: beam map[c', k]
+            pt = np.ascontiguousarray(np.swapaxes(p[:, np.arange(self.M)[:, None], self.ssb_map], 1, 2))
         ov = self.ssb_ov
         out = np.empty_like(p)
         for c in range(self.M):
-            q = np.where(self.car[None, None, :] == self.car[c], pt, 0.0)          # interferers on the carrier
+            pc = pt if self.ssb_map is None else pt[:, self.ssb_inv[c], :]         # the SSB index of each beam of c
+            q = np.where(self.car[None, None, :] == self.car[c], pc, 0.0)          # interferers on the carrier
             q[:, :, c] = 0.0
             data = totc[:, self.car[c]] - self.rc[c] * ln[:, c]                     # (U,)
             out[:, c, :] = p[:, c, :] / (ov * q.sum(-1) + (1.0 - ov) * data[:, None] + self.noise_c[c])
+        if self.evm2:                                                               # radio.tx_evm_pct
+            out = self._evm(out)
         out = 10.0 * np.log10(out)
         out[:, (ext.n_beams[:, None] <= np.arange(ext.B)[None, :]) | ~self.has_b[:, None]] = np.nan
         return out
@@ -327,7 +362,7 @@ class ExtEngine(Engine):
     def _sinr_one(self, u, cell, ln, totc, power=None):
         lc = ln[u, cell]
         p = lc if power is None else power
-        return p / (totc[u, self.car[cell]] - self.rc[cell] * lc + self.noise_c[cell])
+        return self._evm(p / (totc[u, self.car[cell]] - self.rc[cell] * lc + self.noise_c[cell]))
 
     def _best_beam(self, u, cell) -> int:
         if not self.beams or not self.has_b[cell] or self.bf is None:
@@ -362,6 +397,7 @@ class ExtEngine(Engine):
                 q = p / (tl[u, self.car[cell]] - rcx[cell] * ln[u, cell] + self.noise_c[cell])
                 if self.ssb_int:                              # SS-SINR of the joined beam's SSB (2.9.0)
                     q = p / self._ssb_interference(i, ch, np.array([u]), np.array([self.sb[u]]), ln, tl)[0]
+                q = self._evm(q)
                 self.qo[u] = self.qi[u] = q
                 self.bfd_q[u] = q
             else:
@@ -462,7 +498,7 @@ class ExtEngine(Engine):
             return super()._sinr_lm(u, cell, ln)
         tl = self._tot(ln, self.rc_lm)
         lc = ln[u, cell]
-        return lc / (tl[u, self.car[cell]] - self.rc_lm[cell] * lc + self.noise_c[cell])
+        return self._evm(lc / (tl[u, self.car[cell]] - self.rc_lm[cell] * lc + self.noise_c[cell]))
 
     def _update_lm(self, con) -> None:
         if self.uniform:
@@ -495,6 +531,7 @@ class ExtEngine(Engine):
         s = ls / (totc[self.ar, self.car[self.serv]] - rcx[self.serv] * ls_ref + self.noise_c[self.serv])
         if self.ssb_int:
             s = ls / self._ssb_interference(0, ch, self.ar, self.sb, ln, totc)
+        s = self._evm(s)
         self.qo[:] = s
         self.qi[:] = s
         if self.rlm38:
@@ -545,7 +582,7 @@ class ExtEngine(Engine):
                         c = int(self.re_cell[u])
                         if self.uniform:
                             lc = ln[u, c]
-                            s = lc / (totc[u, 0] - self.rc[c] * lc + self.noise)
+                            s = self._evm(lc / (totc[u, 0] - self.rc[c] * lc + self.noise))
                         else:
                             if self.ue_rx:
                                 self._point_rx(u, c)
@@ -582,9 +619,11 @@ class ExtEngine(Engine):
             if self.ssb_int:                                    # SS-SINR of the serving beam's SSB (2.9.0)
                 ilm = self._ssb_interference(i, ch, ar, self.sb, ln, totc)
                 sl = ls / ilm
+            if self.evm2:                                       # transmitter error (radio.tx_evm_pct)
+                sl = self._evm(sl)
             ssb_q = sl                                          # quality of the serving beam's SSB (BFD-RS)
             if l1ssb and occ:                                  # reported SS-SINR: the serving SSB at the occasion
-                self._l1_collect(ls, ilm)
+                self._l1_collect(ls, ilm + self.evm2 * ls if self.evm2 else ilm)
             if self.beams:
                 sl = self._rlm_quality(i, ch, serv, sl, ilm, con)
             if not occ:                                        # no SSB in this step: the qualities are kept
@@ -650,10 +689,11 @@ class ExtEngine(Engine):
             n = self.n_rlm[c]
             beams = self.rlm_set[u, :n]
             p = self._beam_power(i, ch, np.full(n, u), np.full(n, c), beams)
+            sb_ = self._evm(p.max() / ilm[u])
             if self.std:                     # 2.1.0: the N_RLM RLM-RS only (TS 38.133 Table 8.1.1-2)
-                out[u] = float(p.max() / ilm[u]) if self.rlm_have[u] else float(s_tci[u])
+                out[u] = float(sb_) if self.rlm_have[u] else float(s_tci[u])
             else:
-                out[u] = max(float(s_tci[u]), float(p.max() / ilm[u]))
+                out[u] = max(float(s_tci[u]), float(sb_))
         return out
 
     # ------------------------------------------------------------------ beams
@@ -676,7 +716,7 @@ class ExtEngine(Engine):
             p = self._beam_power(i, ch, ur, serv[ur], br)
             iu = self._ssb_interference(i, ch, ur, br, ln, totc) if self.ssb_int else ilm[ur]
             x = np.zeros((self.U, B))
-            x[ug] = (p / iu).reshape(len(ug), B)
+            x[ug] = self._evm(p / iu).reshape(len(ug), B)
             wm = self.bfd_win.push(x, hb)
         # serving-beam changes ordered by the gNB (MAC CE TCI state activation)
         for u in np.nonzero(hb & self.tci_on & (t >= self.tci_t - EPS))[0]:
@@ -689,7 +729,8 @@ class ExtEngine(Engine):
             if wm is None:                                    # up to 2.11: one sample of the new beam
                 iu = (self._ssb_interference(i, ch, np.array([u]), np.array([self.sb[u]]), ln, totc)[0]
                       if self.ssb_int else ilm[u])
-                self.bfd_q[u] = self._beam_power(i, ch, np.array([u]), np.array([c]), np.array([self.sb[u]]))[0] / iu
+                self.bfd_q[u] = self._evm(
+                    self._beam_power(i, ch, np.array([u]), np.array([c]), np.array([self.sb[u]]))[0] / iu)
             self.C["beam_switch"] += int(counted)
             if self.trace_log is not None:
                 self.trace_event(t, u, "beam_switch", serv[u], serv[u], float(self.sb[u]))
@@ -728,11 +769,11 @@ class ExtEngine(Engine):
             beam = int(self.bfr_beam[u])
             p = self._beam_power(i, ch, np.array([u]), np.array([c]), np.array([beam]))[0]
             ilm = totc[u, self.car[c]] - self.rc[c] * ln[u, c] + self.noise_c[c]
-            if p / ilm >= self.qout:                          # response received on the new beam
+            if self._evm(p / ilm) >= self.qout:               # response received on the new beam
                 self.sb[u] = beam
                 if wm is None:                                # up to 2.11: one sample of the recovered beam
-                    self.bfd_q[u] = p / (self._ssb_interference(i, ch, np.array([u]), np.array([beam]), ln,
-                                                                 totc)[0] if self.ssb_int else ilm)
+                    self.bfd_q[u] = self._evm(p / (self._ssb_interference(i, ch, np.array([u]), np.array([beam]),
+                                                                          ln, totc)[0] if self.ssb_int else ilm))
                 self._bfr_stop(u, t, ok=True)
                 continue
             self.bfr_n[u] += 1
@@ -910,7 +951,7 @@ class ExtEngine(Engine):
             con = con | ((state == EXECUTING) & self.daps_u)
         ls_ref = ln[ar, serv]
         ls = self._desired(self._i, self._ch, ln, serv)
-        sinr = ls / (totc[ar, self.car[serv]] - self.rc[serv] * ls_ref + self.noise_c[serv])
+        sinr = self._evm(ls / (totc[ar, self.car[serv]] - self.rc[serv] * ls_ref + self.noise_c[serv]))
         ok = con & (sinr >= self.qout)
         se = np.minimum(np.log2(1.0 + sinr), self.se_max)
         W = self.W_c[serv]

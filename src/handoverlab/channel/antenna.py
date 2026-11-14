@@ -21,6 +21,9 @@
   element of TR 38.802 Table A.2.1-8 (model 1) and DFT receive beams formed
   the same way (:func:`ue_beam_gains_db`).  Polarisation is not modelled: a
   panel is an array of M x N elements of one polarisation.
+* Handheld UT (optional, ``radio.ue_pattern``): two elements of TR 38.901
+  Table 7.3-2 at the short-edge centres of the device of clause 7.3, the
+  device rotated by Eq. (7.1-2) (:func:`handheld_ue_gain_db`).
 """
 from __future__ import annotations
 
@@ -120,3 +123,62 @@ def ue_beam_gains_db(theta_deg, az_deg, bearing_deg, panels: int, step_deg: floa
         phi = wrap_deg(np.asarray(az_deg, dtype=float) - np.asarray(bearing_deg, dtype=float) - p * step_deg)
         out.append(beam_gain_db(th, phi, beam_az_deg, tilt_deg, m, n, element=ue_element_gain_db))
     return np.stack(out, axis=-2)
+
+
+# ---------------------------------------------------------------- handheld UT element (radio.ue_pattern)
+#: element of the handheld UT, TR 38.901 V19.5.0 Table 7.3-2: 3 dB beam widths [deg], SLA_V and A_max [dB],
+#: G_E,max [dBi]
+HH_THETA_3DB = 125.0
+HH_PHI_3DB = 125.0
+HH_SLA_V_DB = 22.5
+HH_A_MAX_DB = 22.5
+HH_G_E_MAX_DB = 5.3
+#: UT rotation of TR 38.901 clause 7.3 "for all other cases": Omega_UT,beta = 45 deg, Omega_UT,gamma = 0 deg
+#: (Omega_UT,alpha uniform in 0 - 360 deg, drawn per user)
+HH_BETA_DEG = 45.0
+HH_GAMMA_DEG = 0.0
+#: the two receive elements at the centres of the short edges of the 15 cm x 7 cm device (candidate locations 4
+#: and 8 of Figure 7.3-2, at x' = +7.5 cm and -7.5 cm): bearing, tilt, roll [deg] of their double-primed systems in
+#: the UT LCS, TR 38.901 Table A.6-1 (each oriented along the vector from the device centre to its location)
+HH_ELEMENTS = ((0.0, 0.0, 90.0), (180.0, 0.0, 90.0))
+
+
+def _to_lcs(x, y, z, alpha_deg, beta_deg, gamma_deg):
+    """Coordinates in an LCS rotated by (alpha, beta, gamma) from its parent system: R^-1 (x, y, z) with
+    R = R_Z(alpha) R_Y(beta) R_X(gamma) of TR 38.901 Eq. (7.1-2) (R^-1 = R^T, Eq. 7.1-3)."""
+    a, b, g = (np.radians(np.asarray(v, dtype=float)) for v in (alpha_deg, beta_deg, gamma_deg))
+    ca, sa, cb, sb, cg, sg = np.cos(a), np.sin(a), np.cos(b), np.sin(b), np.cos(g), np.sin(g)
+    x1, y1 = ca * x + sa * y, -sa * x + ca * y                          # R_Z(alpha)^T
+    x2, z2 = cb * x1 - sb * z, sb * x1 + cb * z                         # R_Y(beta)^T
+    return x2, cg * y1 + sg * z2, -sg * y1 + cg * z2                    # R_X(gamma)^T
+
+
+def handheld_element_gain_db(theta_deg, phi_deg):
+    """Gain of one handheld UT element [dBi] in its own system (pointing at theta'' = 90 deg, phi'' = 0 deg):
+    G_E,max + A''(theta'', phi'') of TR 38.901 Table 7.3-2, A'' = -min(-(A_V + A_H), A_max),
+    A_V = -min(12 ((theta'' - 90) / 125)^2, 22.5), A_H = -min(12 (phi'' / 125)^2, 22.5)."""
+    av = -np.minimum(12.0 * ((theta_deg - 90.0) / HH_THETA_3DB) ** 2, HH_SLA_V_DB)
+    ah = -np.minimum(12.0 * (phi_deg / HH_PHI_3DB) ** 2, HH_A_MAX_DB)
+    return HH_G_E_MAX_DB - np.minimum(-(av + ah), HH_A_MAX_DB)
+
+
+def handheld_gains_db(dx, dy, dz, alpha_deg, beta_deg: float = HH_BETA_DEG, gamma_deg: float = HH_GAMMA_DEG):
+    """Gains [dBi] (S + (2,)) of the two elements of a handheld UT towards the directions (dx, dy, dz) (any shape
+    S, global system, from the UE), the device rotated by (alpha, beta, gamma) (alpha broadcastable to S)."""
+    r = np.sqrt(dx * dx + dy * dy + dz * dz)
+    r = np.where(r > 0.0, r, 1.0)
+    x, y, z = _to_lcs(dx / r, dy / r, dz / r, alpha_deg, beta_deg, gamma_deg)          # UT LCS
+    out = []
+    for a_u, b_u, g_u in HH_ELEMENTS:
+        xe, ye, ze = _to_lcs(x, y, z, a_u, b_u, g_u)                                    # element system
+        th = np.degrees(np.arccos(np.clip(ze, -1.0, 1.0)))
+        ph = np.degrees(np.arctan2(ye, xe))
+        out.append(handheld_element_gain_db(th, ph))
+    return np.stack(out, axis=-1)
+
+
+def handheld_ue_gain_db(dx, dy, dz, alpha_deg, beta_deg: float = HH_BETA_DEG, gamma_deg: float = HH_GAMMA_DEG):
+    """UE gain [dB] of a handheld UT towards (dx, dy, dz): the mean of the two elements' linear gains (incoherent
+    combining of the two receive branches, :func:`handheld_gains_db`)."""
+    g = handheld_gains_db(dx, dy, dz, alpha_deg, beta_deg, gamma_deg)
+    return 10.0 * np.log10(np.exp(g * (math.log(10.0) / 10.0)).mean(-1))

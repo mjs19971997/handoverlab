@@ -456,6 +456,47 @@ samples); it uses the NumPy step loop and is not available with `protocol.dc`, `
 SS-SINR and SS-RSRP of every SSB beam of every cell at step `i` of a radio chunk, with the engine's SS-SINR model
 and the cell in question in place of the serving one.
 
+### SSB index map, transmitter EVM and the handheld UE pattern
+
+Three further options, all off by default:
+
+* `radio.beams.ssb_index_map` (`same` / `random`): with `ssb_sinr: ssb` the SSS of the serving SSB meets the
+  neighbours' SSBs of the same index. By default index b is beam b in every cell, so every neighbour interferes
+  through its beam with the same azimuth offset from its boresight. SSB indices and the transmitted set are defined
+  per cell (TS 38.213 clause 4.1, TS 38.331 `ssb-PositionsInBurst`) and no text ties an index to one direction;
+  with `random` every cell maps its SSB indices to its beams by a fixed permutation of its own (drawn once per run,
+  random-stream purpose `ssb_map`), and the interfering beam of a neighbour is the one that carries the serving
+  SSB's index there. Engine-only (shared radio works across it); needs `ssb_sinr: ssb`, `ssb_overlap` > 0 and
+  `n_ssb` >= 2.
+* `radio.tx_evm_pct` (default 0): transmitter error vector magnitude [%]. Every SINR of a link from a cell -- the
+  SS-SINR and link-monitoring samples of radio-link monitoring and beam failure detection, the reported SS-SINR of
+  `l1_model: ssb`, the SINR at the end of an execution or recovery and the data SINR -- gets
+  (`tx_evm_pct` / 100)^2 times the desired power of the sample added to its noise plus interference, so no SINR
+  exceeds -20 log10(`tx_evm_pct` / 100) dB (29.1 dB at 3.5 %). TS 38.104 6.5.2.2, Table 6.5.2.2-1 requires an EVM
+  of at most 17.5 % (QPSK) down to 3.5 % (256QAM) for BS types 1-C and 1-H; the range is 0-17.5. Engine-only
+  (`ENGINE_RADIO_KEYS`: shared radio works across it); the compiled monitoring kernel and the batched engine fall
+  back to the NumPy loop; not with `protocol.dc`. The outcome labels of learning rules keep their own label model.
+* `radio.ue_pattern` (`none` / `tr38901_handheld`): the handheld UT of TR 38.901 clause 7.3. Two elements of
+  Table 7.3-2 (3 dB beam widths 125 deg, SLA_V = A_max = 22.5 dB, G_E,max 5.3 dBi) sit at the centres of the two
+  short edges of the 15 cm x 7 cm device (candidate locations 4 and 8 of Figure 7.3-2), each pointing outwards
+  along the long axis (Table A.6-1: bearings 0 and 180 deg, roll 90 deg); the device is rotated by
+  Omega_UT,alpha ~ U(0, 360) deg per user, Omega_UT,beta = 45 deg, Omega_UT,gamma = 0 ("for all other cases",
+  rotation of Eq. 7.1-2). The bearing is drawn once per user (random-stream purpose `handheld`) and does not turn
+  with the direction of travel. The UE gain of a link is the mean of the two elements' linear gains towards the
+  geometric direction of the site (azimuth from the positions, zenith from the antenna heights), held over the L1
+  period like the beam gains; it enters the site gain, so the RSRP, the desired and interfering powers of every
+  SINR and the data all carry it. It replaces `radio.ue_gain_db`, which must be 0; not with UE receive beams
+  (`radio.beams.ue_panels`) or `layout.kind: ntn`. It changes the radio samples (part of the radio key). With
+  `radio.penetration_db: 9`, `penetration_sd_db: 5` it gives a handheld phone in a car (TR 38.901 7.4.3.2).
+
+```yaml
+radio:
+  ue_gain_db: 0
+  ue_pattern: tr38901_handheld
+  tx_evm_pct: 3.5
+  beams: {sectors: 3, n_ssb: 8, panel: [8, 8], tilt_deg: 102, ssb_sinr: ssb, ssb_index_map: random}
+```
+
 ### Measurement detail of the TS 38.133 periods (`protocol.meas_detail`, since 2.10.0)
 
 With `protocol.meas_periods: ts38133` every cell's L1 result is the average over its measurement period.
@@ -585,10 +626,12 @@ output: results/metrics.csv
 | | `energy_p0_w`, `energy_slope`, `energy_ntrx` | `56`, `2.6`, `2` | cell power for the energy metrics (1.5.0; `energy_ntrx` since 2.1.0): EARTH model of a micro base station, Auer et al. 2011 Eq. 1 and Table 2 |
 | | `fast_fading`, `delay_spread_ns`, `fading_k_db` | `null`, `100`, `null` | (2.2.0) TDL fast fading of TR 38.901 clause 7.7.2 (`tdl-a` .. `tdl-e`), its RMS delay spread and an optional K-factor; radio-link monitoring and the rate then use effective SINRs ([guide](guides/fading.md)) |
 | | `penetration_db`, `penetration_sd_db` | `0`, `0` | optional (1.2.0): penetration loss of each user on all its links, drawn once per user (TR 38.901 clause 7.4.3.2: `9`, `5` for a user in a standard car, mean `20` with metallized windows; documented in 2.10.0, see [Settings closer to deployed networks](#settings-closer-to-deployed-networks-documented-values-not-defaults)); since 2.3.0 not for indoor users |
+| | `tx_evm_pct` | `0` | optional: transmitter EVM [%], 0-17.5 (TS 38.104 Table 6.5.2.2-1: 3.5 for 256QAM); (EVM / 100)^2 x the desired power is added to noise plus interference of every SINR of a link from a cell; engine-only (see [SSB index map, transmitter EVM and the handheld UE pattern](#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern)) |
+| | `ue_pattern` | `none` | optional: `tr38901_handheld` -- two elements of TR 38.901 Table 7.3-2 on a handheld device of clause 7.3 (Omega_UT,alpha uniform per user, Omega_UT,beta 45 deg), the mean of their linear gains towards each site replaces `ue_gain_db` (which must be 0) |
 | | `o2i_model`, `o2i_d_in_max_m` | `low`, none | (2.3.0) O2I building penetration loss of the users of an `indoor: true` speed group (TR 38.901 clause 7.4.3.1): `low`, `high`, `low_a` (SMa) or `mixed` (half low, half high); upper end of the uniform variables of d2D-in (unset: 25 m UMa/UMi, 10 m RMa, SMa 10 m residential / 25 m commercial) ([guide](guides/suburban-o2i.md)) |
 | | `map_res_m` | `1` | radio-map resolution (street grid) |
 | | `scs_khz` | none | optional (1.10.0): subcarrier spacing for SS-RSRP per resource element; unset: 30 kHz up to 7.125 GHz, 120 kHz above |
-| | `beams` | none | optional (1.10.0): sectors with SSB beams, beam management and beam failure recovery (see [Beams and several carriers](#beams-and-several-carriers-since-1100)); `beams.angular_spread` (2.10.0, default `none`): `tr38901` the expected beam gains over the departure power angular spectrum of TR 38.901 clause 7.5, UMa and UMi only (see [Angular spread at the beams](#angular-spread-at-the-beams-radiobeamsangular_spread-since-2100)), `per_ray` (2.12.0) the power-weighted gains over the rays of an explicit clause 7.5 realisation per link (see [Per-ray beam gains](#per-ray-beam-gains-radiobeamsangular_spread-per_ray-since-2120)); `beams.per_ray_prune_db` (2.12.0, default `40`; `null`: no pruning): pairs this far below the user's strongest cell keep the geometric gain; `beams.bfd_filter` (2.12.0, default `exp`): `window` the beam failure detection quality as the mean over the last T_Evaluate_BFD_SSB of TS 38.133 8.5.2.2 (see [Window filters](#window-filters-of-link-monitoring-and-beam-failure-detection-since-2120)) |
+| | `beams` | none | optional (1.10.0): sectors with SSB beams, beam management and beam failure recovery (see [Beams and several carriers](#beams-and-several-carriers-since-1100)); `beams.angular_spread` (2.10.0, default `none`): `tr38901` the expected beam gains over the departure power angular spectrum of TR 38.901 clause 7.5, UMa and UMi only (see [Angular spread at the beams](#angular-spread-at-the-beams-radiobeamsangular_spread-since-2100)), `per_ray` (2.12.0) the power-weighted gains over the rays of an explicit clause 7.5 realisation per link (see [Per-ray beam gains](#per-ray-beam-gains-radiobeamsangular_spread-per_ray-since-2120)); `beams.per_ray_prune_db` (2.12.0, default `40`; `null`: no pruning): pairs this far below the user's strongest cell keep the geometric gain; `beams.bfd_filter` (2.12.0, default `exp`): `window` the beam failure detection quality as the mean over the last T_Evaluate_BFD_SSB of TS 38.133 8.5.2.2 (see [Window filters](#window-filters-of-link-monitoring-and-beam-failure-detection-since-2120)); `beams.ssb_index_map` (default `same`): `random` a fixed random SSB index-to-beam permutation per cell for the SS-SINR interference (with `ssb_sinr: ssb`; see [SSB index map, transmitter EVM and the handheld UE pattern](#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern)) |
 | | `layers` | none | optional (1.10.0): further carriers with their own cells, e.g. a 28 GHz small-cell layer under a 3.5 GHz macro layer; since 1.11.0 a layer may set its own `shadow_los_db`, `shadow_nlos_db`, `shadow_decorr_m` and `los_corr_m` |
 | `protocol` | `step_s` | `0.01` | simulation step |
 | | `l1_period_s` | `0.04` | L1 sample period (multiple of `step_s`) |

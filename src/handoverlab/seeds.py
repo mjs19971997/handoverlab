@@ -37,6 +37,12 @@ Purposes and the generators each one provides (in this order):
 ``l1``        error of the reported SS-SINR of the optional SSB-based L1
               measurement model (``protocol.l1_sinr_error_db``), one normal
               per user and measurement period, the same for every rule
+``ssb_map``   SSB index-to-beam permutation of every cell of the optional
+              per-cell SSB beam mapping (``radio.beams.ssb_index_map``
+              "random"), drawn once per run, the same for every rule
+``handheld``  bearing Omega_UT,alpha of every user's handheld device of the
+              optional UE element pattern (``radio.ue_pattern``), drawn once
+              per user
 ============  ================================================================
 
 A further layer of the optional multi-carrier model (since 1.10.0) draws its
@@ -53,7 +59,7 @@ import numpy as np
 _PURPOSE = {"world": 3, "map": 11, "radio": 29, "rule": 71, "penetration": 97, "traffic": 101, "beams": 113,
             "ntn": 127, "fading": 131, "harq": 137, "o2i": 139,
             "ue_beams": 149, "rlm": 151, "los": 157, "spread": 163, "blockage": 167, "perray": 173,
-            "l1": 179}
+            "l1": 179, "ssb_map": 181, "handheld": 191}
 _STRIDE = 1000003
 
 

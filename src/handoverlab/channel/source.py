@@ -141,6 +141,11 @@ class RadioSource:
         if pen is not None:
             self.p0 = self.p0 - pen
             self.pen = -pen
+        # handheld UE element pattern (radio.ue_pattern, off by default): the bearing Omega_UT,alpha of every user's
+        # device, drawn once (stream "handheld", the same for every layer: one device per user)
+        self.ue_alpha = None
+        if getattr(R, "ue_pattern", "none") == "tr38901_handheld":
+            self.ue_alpha = streams(world.seed, "handheld", 1)[0].uniform(0.0, 360.0, self.U)
 
     def _ar1_users(self, rng, r_u, z, n):
         """AR(1) along time with one coefficient per user -> (n, U, M)."""
@@ -280,4 +285,16 @@ class RadioSource:
                 zt = _ar1(self.rng_t.standard_normal((nm, self.U, self.M)), self.r_t, self.zt)
                 self.zt = zt[-1].copy()
                 rs += R.time_var_db * np.repeat(zt, self.mp, axis=0)[:n]
+            if self.ue_alpha is not None:                 # handheld UE element pattern (radio.ue_pattern)
+                rs += np.repeat(self._ue_pattern_db(k0, k1), self.mp, axis=0)[:n]
             yield k0, n, rs
+
+    def _ue_pattern_db(self, k0, k1) -> np.ndarray:
+        """UE gain (nm, U, M) [dB] of every user towards every site at the L1 instants of steps k0 .. k1 - 1 (held
+        over the L1 period, like the beam gains): the handheld UT of TR 38.901 clause 7.3 towards the geometric
+        direction of the site (azimuth from the positions, zenith from the antenna heights)."""
+        from .antenna import handheld_ue_gain_db
+        x, y = self.X[k0:k1:self.mp], self.Y[k0:k1:self.mp]                 # (nm, U)
+        dx, dy = self.rmap.layout.offsets(x, y)                             # site -> user (nearest image)
+        dz = np.full(dx.shape, self.R.bs_height_m - self.R.ue_height_m)     # user -> site
+        return handheld_ue_gain_db(-dx, -dy, dz, self.ue_alpha[None, :, None])

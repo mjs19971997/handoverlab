@@ -110,7 +110,11 @@ def run_world(world: World, rules: Sequence[RuleSpec], log_events: Union[bool, s
 #: SS-SINR definition.  The other beam keys shape the radio samples.
 ENGINE_BEAM_KEYS = ("report_s", "switch_db", "tci_delay_s", "rx_sweep_n", "bfd", "bfi_max", "bfd_timer",
                     "bfr_timer_s", "rsrp_thresh_ssb_dbm", "ra_attempt_s", "preamble_max", "rlm_rs", "ssb_sinr",
-                    "ssb_overlap", "bfd_filter")
+                    "ssb_overlap", "bfd_filter", "ssb_index_map")
+#: Keys of ``radio`` that only the protocol engine reads (the transmitter
+#: error of the SINR samples); every other ``radio`` key shapes the radio
+#: samples.
+ENGINE_RADIO_KEYS = ("tx_evm_pct",)
 #: Keys of ``protocol`` that the world and the radio samples depend on; every
 #: other ``protocol`` key is read by the protocol engine alone.
 RADIO_PROTOCOL_KEYS = ("step_s", "l1_period_s")
@@ -120,8 +124,9 @@ def radio_key(scenario: Scenario) -> str:
     """Content hash of everything that fixes the world and the radio samples of ``scenario`` (since 2.11.0).
 
     It is the SHA-256 of the full scenario without its name, without the
-    ``protocol`` keys other than :data:`RADIO_PROTOCOL_KEYS` and without the
-    beam keys of :data:`ENGINE_BEAM_KEYS`.  Two scenarios with the same radio
+    ``protocol`` keys other than :data:`RADIO_PROTOCOL_KEYS`, without the
+    ``radio`` keys of :data:`ENGINE_RADIO_KEYS` and without the beam keys of
+    :data:`ENGINE_BEAM_KEYS`.  Two scenarios with the same radio
     key give the same world arrays and the same radio samples on every seed,
     so :func:`run_shared` may run them on one radio stream.  The rule is
     strict: any other difference, even one that would not change the radio
@@ -131,6 +136,8 @@ def radio_key(scenario: Scenario) -> str:
     d.pop("name", None)
     d["protocol"] = {k: d["protocol"][k] for k in RADIO_PROTOCOL_KEYS}
     R = d["radio"]
+    for k in ENGINE_RADIO_KEYS:
+        R.pop(k, None)
     for b in [R.get("beams")] + [ly.get("beams") for ly in R.get("layers") or ()]:
         if b:
             for k in ENGINE_BEAM_KEYS:

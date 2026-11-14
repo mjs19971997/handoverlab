@@ -172,6 +172,12 @@ class BeamConfig:
     same candidate SS/PBCH block positions; aligned frames, the same transmitted SSBs and the same beam codebook
     in every cell are assumed); the rest sees the data-channel interference.  One carrier with beams, the
     isotropic UE, ``rlm_rs`` "tci" and no ``protocol.lm_load`` / ``lm_load_per_ue`` only.
+    ``ssb_index_map`` (off by default) sets which beam each SSB index uses: "same" index b is beam b in every
+    cell (the codebook assumption above); "random" every cell has its own fixed permutation of its SSB indices
+    over its beams, drawn once per run (random stream ``ssb_map``), so the neighbour SSB that meets SSB index k
+    of the serving cell is each neighbour's beam of its own index k (SSB indices and the transmitted set are
+    defined per cell, TS 38.213 clause 4.1, TS 38.331 ssb-PositionsInBurst; no text ties an index to one
+    direction in every cell).  It acts only on the SS-SINR (``ssb_sinr`` "ssb" with ``ssb_overlap`` > 0).
     """
     sectors: int = 3
     sector_az0_deg: float = 30.0
@@ -220,6 +226,9 @@ class BeamConfig:
     # 8.5.2.2, kept for every SSB beam of the serving cell, so that a new BFD-RS (TCI switch, recovery) starts from
     # its own last period and no indication is made on a new cell before one full period has been collected
     bfd_filter: str = "exp"
+    # SSB index-to-beam mapping of the SS-SINR interference (off by default): "same" SSB index b is beam b in every
+    # cell (the model up to 2.12); "random" a fixed random permutation per cell (random stream "ssb_map")
+    ssb_index_map: str = "same"
 
 
 #: keys of :class:`BeamConfig` added after 1.10.0 and their defaults, left out of :meth:`Scenario.to_dict` while
@@ -227,7 +236,8 @@ class BeamConfig:
 BEAM_LATE_KEYS: Dict[str, Any] = {"am_db": 30.0, "ue_panels": 0, "ue_panel": [2, 4], "ue_beams": 4,
                                   "ue_beam_span_deg": 120.0, "ue_tilt_deg": 90.0, "ue_orientation": "random",
                                   "ue_rx": "best", "ssb_sinr": "data", "ssb_overlap": 1.0,
-                                  "angular_spread": "none", "per_ray_prune_db": 40.0, "bfd_filter": "exp"}
+                                  "angular_spread": "none", "per_ray_prune_db": 40.0, "bfd_filter": "exp",
+                                  "ssb_index_map": "same"}
 #: UE panel counts of TR 38.802 Table A.2.1-4 (one panel, Config 1, Config 2) and the bearing step of the panels
 UE_PANEL_STEP_DEG: Dict[int, float] = {1: 0.0, 2: 180.0, 4: 90.0}
 #: the UE receive-beam keys of :class:`BeamConfig` (since 2.4.0)
@@ -370,6 +380,20 @@ class RadioConfig:
     # the users outside buildings (an indoor user gets the building penetration loss instead)
     penetration_db: float = 0.0
     penetration_sd_db: float = 0.0
+    # transmitter error vector magnitude [%] (off by default): every SINR of a link from a cell to the UE (SS-SINR,
+    # radio-link monitoring and beam failure detection samples, the reported SS-SINR, data) gets
+    # (tx_evm_pct / 100)^2 x the desired power of the sample added to noise plus interference, a floor of
+    # -20 log10(tx_evm_pct / 100) dB (TS 38.104 6.5.2.2, Table 6.5.2.2-1: EVM 17.5 % QPSK .. 3.5 % 256QAM for BS
+    # type 1-C / 1-H); read by the protocol engine only (radio samples shared across values)
+    tx_evm_pct: float = 0.0
+    # UE antenna element pattern (off by default): "none" the gain ue_gain_db on every link; "tr38901_handheld" the
+    # handheld UT of TR 38.901 clause 7.3 (Table 7.3-2 element, 3 dB beam widths 125 deg, 22.5 dB, 5.3 dBi) on the
+    # two short-edge centres of a 15 cm x 7 cm device (locations 4 and 8, Table A.6-1), each pointing outwards, the
+    # device at Omega_UT,alpha ~ U(0, 360) deg per user (random stream "handheld", fixed for the run),
+    # Omega_UT,beta = 45 deg, Omega_UT,gamma = 0 ("for all other cases"); the gain of a link is the mean of the two
+    # elements' linear gains towards the geometric direction of the site (azimuth and zenith), held over the L1
+    # period; needs ue_gain_db 0
+    ue_pattern: str = "none"
     # O2I building penetration loss of the indoor users (since 2.3.0; users of a mobility group with
     # ``indoor: true``; TR 38.901 clause 7.4.3.1, Eq. 7.4-2 and 7.4-3, Tables 7.4.3-1 and 7.4.3-2): "low", "high",
     # "low_a" (SMa only) or "mixed" (each indoor user low or high loss with probability 1/2, the composition of the
@@ -822,6 +846,21 @@ class Scenario:
         _check(R.soft_los_d_m > 0, "radio.soft_los_d_m", "must be positive")
         _check(R.shadow_los_far_db is None or R.shadow_los_far_db >= 0, "radio.shadow_los_far_db", "must be >= 0")
         _check(R.penetration_sd_db >= 0, "radio.penetration_sd_db", "must be >= 0")
+        _check(isinstance(R.tx_evm_pct, (int, float)) and not isinstance(R.tx_evm_pct, bool)
+               and 0.0 <= R.tx_evm_pct <= 17.5, "radio.tx_evm_pct",
+               "must be 0-17.5 % (TS 38.104 Table 6.5.2.2-1: 17.5 % for QPSK down to 3.5 % for 256QAM)")
+        _check(R.tx_evm_pct == 0.0 or self.protocol.dc is None, "radio.tx_evm_pct",
+               "is not available with dual connectivity (protocol.dc)")
+        _check(R.ue_pattern in ("none", "tr38901_handheld"), "radio.ue_pattern",
+               "must be 'none' or 'tr38901_handheld'")
+        if R.ue_pattern != "none":
+            beams = [R.beams] + [ly.beams for ly in R.layers or ()]
+            _check(R.ue_gain_db == 0.0 and all(ly.ue_gain_db in (None, 0.0) for ly in R.layers or ()),
+                   "radio.ue_pattern", "'%s' replaces radio.ue_gain_db: set ue_gain_db to 0 (also in radio.layers)"
+                   % R.ue_pattern)
+            _check(L.kind != "ntn", "radio.ue_pattern", "is not available with layout.kind 'ntn'")
+            _check(not any(b is not None and b.ue_panels for b in beams), "radio.ue_pattern",
+                   "is not combined with UE receive beams (radio.beams.ue_panels)")
         _check(R.o2i_model in O2I_MODELS, "radio.o2i_model", "must be one of %s" % ", ".join(O2I_MODELS))
         _check(R.o2i_d_in_max_m is None or R.o2i_d_in_max_m >= 0, "radio.o2i_d_in_max_m", "must be >= 0 or null")
         _check(R.env_height_m is None or (R.pathloss in ("uma", "umi_street_canyon")
@@ -1101,7 +1140,7 @@ LATE_KEYS: Dict[str, Tuple[str, ...]] = {"layout": ("lanes", "lane_width_m", "ro
                                                    "energy_ntrx", "fast_fading", "delay_spread_ns", "fading_k_db",
                                                    "o2i_model", "o2i_d_in_max_m", "building_los", "env_height_m",
                                                    "vegetation", "los_process", "blockage", "blockage_mode",
-                                                   "blocker_speed_kmh"),
+                                                   "blocker_speed_kmh", "tx_evm_pct", "ue_pattern"),
                                          "protocol": ("cmd_during_t310", "t304_s", "meas_periods", "ssb_period_s",
                                                       "gap_pattern", "fr2_power_class", "rlm_eval", "rrc_detail",
                                                       "scheduler", "harq_max_tx", "harq_rtt_slots", "l2s_loss_db",
@@ -1211,6 +1250,10 @@ def _check_beams(b: "BeamConfig", carrier_ghz: float, key: str) -> None:
                                           and b.per_ray_prune_db > 0.0), key + ".per_ray_prune_db",
            "must be positive or null (no pruning)")
     _check(b.bfd_filter in ("exp", "window"), key + ".bfd_filter", "must be 'exp' or 'window'")
+    _check(b.ssb_index_map in ("same", "random"), key + ".ssb_index_map", "must be 'same' or 'random'")
+    _check(b.ssb_index_map == "same" or (b.ssb_sinr == "ssb" and b.ssb_overlap > 0.0 and b.n_ssb >= 2),
+           key + ".ssb_index_map", "'random' acts only on the SS-SINR: it needs ssb_sinr 'ssb', ssb_overlap > 0 and "
+           "n_ssb >= 2")
 
 
 # ---------------------------------------------------------------------------

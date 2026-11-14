@@ -179,13 +179,15 @@ def rlm_kernel(engine):
     """The compiled step kernel if ``run.backend`` is ``"numba"`` and it covers the engine's monitoring, else None.
 
     It covers N310 = N311 = 1 without the monitoring load options (``protocol.lm_load``,
-    ``protocol.rlm_interference: dynamic``), the window filters and the SSB-occasion model
-    (``protocol.l1_model: ssb``); other settings and debug mode use the NumPy path.
+    ``protocol.rlm_interference: dynamic``), the window filters, the SSB-occasion model
+    (``protocol.l1_model: ssb``) and the transmitter error (``radio.tx_evm_pct``); other settings and debug mode
+    use the NumPy path.
     """
     sc = engine.world.scenario
     P = sc.protocol
     if (getattr(sc.run, "backend", "numpy") != "numba" or engine.lm or P.n310 != 1 or P.n311 != 1
-            or engine.cnt or engine.dyn or getattr(engine, "rlm_win", False) or getattr(engine, "l1ssb", False)):
+            or engine.cnt or engine.dyn or getattr(engine, "rlm_win", False) or getattr(engine, "l1ssb", False)
+            or getattr(engine, "evm2", 0.0)):
         return None
     if engine.std and engine.daps_mon:
         return None                     # the source link of DAPS during T304: the NumPy path
@@ -239,6 +241,9 @@ class Engine:
         self.qout = 10 ** (P.qout_db / 10.0)
         self.qin = 10 ** (P.qin_db / 10.0)
         self.noise = 10 ** (R.noise_dbm / 10.0)
+        # radio.tx_evm_pct (off by default): the transmitter error (EVM / 100)^2 x S is added to noise plus
+        # interference of every SINR sample of a link from a cell (TS 38.104 6.5.2.2); 0: no term
+        self.evm2 = (float(getattr(R, "tx_evm_pct", 0.0)) / 100.0) ** 2
         self.chi = R.isolation
         self.lab_chi = R.isolation * T.label_load
         self.W = R.bandwidth_mhz * 1e6
@@ -364,6 +369,11 @@ class Engine:
     def meas(self) -> np.ndarray:
         """L3-filtered RSRP (U, M) [dBm]."""
         return self.l3.value
+
+    def _evm(self, s):
+        """SINR ``s`` = S / I with the transmitter error of ``radio.tx_evm_pct``: S / (I + e^2 S) = s / (1 + e^2 s),
+        e = EVM / 100; ``s`` itself without the option."""
+        return s / (1.0 + self.evm2 * s) if self.evm2 else s
 
     # ------------------------------------------------------------------ SSB-based L1 model (protocol.l1_model)
     def _l1_periods(self, t_meas) -> None:
@@ -549,7 +559,7 @@ class Engine:
     def _end_exec(self, u, t, ln, tot):
         tgt = int(self.f_tgt[u])
         lt = ln[u, tgt]
-        s = lt / (tot[u] - self.rc[tgt] * lt + self.noise)
+        s = self._evm(lt / (tot[u] - self.rc[tgt] * lt + self.noise))
         if s < self.qout and self.P.exec_can_fail:
             t304 = self.P.t304_s
             if t304 is not None and t - self.f_tx[u] < t304 - EPS:
@@ -592,12 +602,14 @@ class Engine:
         gp = g[:, :, pts]
         ls = ln[ar, serv][:, None] * gp[ar, serv]
         tot = np.einsum("um,umf,m->uf", ln, gp, rc)
+        if self.evm2:                                          # transmitter error per frequency (radio.tx_evm_pct)
+            return esm(ls / (tot - rc[serv][:, None] * ls + self.noise + self.evm2 * ls))
         return esm(ls / (tot - rc[serv][:, None] * ls + self.noise))
 
     def _sinr_lm(self, u, cell, ln) -> float:
         """SINR of user ``u`` on ``cell`` as link monitoring sees it (interferer weights ``rc_lm``)."""
         lc = ln[u, cell]
-        return lc / (ln[u] @ self.rc_lm - self.rc_lm[cell] * lc + self.noise)
+        return self._evm(lc / (ln[u] @ self.rc_lm - self.rc_lm[cell] * lc + self.noise))
 
     def _update_lm(self, con) -> None:
         """Interferer load at link monitoring: lm_load plus lm_load_per_ue per served user, at most 1 (with
@@ -659,7 +671,7 @@ class Engine:
         radio link failure of the source was detected while T304 ran; 2.0.0: if the source SINR is at least Qout."""
         src = int(self.serv[u])
         ls = ln[u, src]
-        s = ls / (tot[u] - self.rc[src] * ls + self.noise)
+        s = self._evm(ls / (tot[u] - self.rc[src] * ls + self.noise))
         if (self.src_rlf[u] if self.daps_mon else s < self.qout):
             return False
         self._feedback(u, src, self.f_tgt[u], self.f_key[u], EARLY, t)
@@ -783,6 +795,7 @@ class Engine:
         s = ls / (ln @ self.rc - self.rc[self.serv] * ls + self.noise)
         if self.lm:
             s = ls / (ln @ self.rc_lm - self.rc_lm[self.serv] * ls + self.noise)
+        s = self._evm(s)
         self.qo[:] = s
         self.qi[:] = s
         if self.rep_win is not None:
@@ -828,7 +841,7 @@ class Engine:
                     else:
                         c = int(self.re_cell[u])
                         lc = ln[u, c]
-                        s = lc / (tot[u] - self.rc[c] * lc + noise)
+                        s = self._evm(lc / (tot[u] - self.rc[c] * lc + noise))
                         if self._recovery_joins(u, s, t):
                             if self.buf is not None:
                                 self.buf.rejoin(u, t, c)
@@ -858,6 +871,8 @@ class Engine:
                 sl = ls / (ln @ rl - rl[serv] * ls + noise)
             else:
                 sl = sinr
+            if self.evm2 and fad is None:                  # transmitter error (radio.tx_evm_pct)
+                sl = self._evm(sl)
             if not occ:                                    # no SSB in this step: the qualities are kept
                 pass
             elif self.rlm_win:                             # mean over the last T_Evaluate (2.12.0)
@@ -868,7 +883,8 @@ class Engine:
                 qi += ai * (sl - qi)
             if l1ssb and occ:                              # reported SS-SINR: the serving SSB at the occasion
                 rl = self.rc_lm if self.lm else self.rc
-                self._l1_collect(ls, (ln @ rl if self.lm else tot) - rl[serv] * ls + noise)
+                ni = (ln @ rl if self.lm else tot) - rl[serv] * ls + noise
+                self._l1_collect(ls, ni + self.evm2 * ls if self.evm2 else ni)
             if self.cnt:                                   # ns-3-like link monitoring (not 3GPP)
                 rx = ctrl_rate(P, serv, con, self.M) * dt
                 start = rlm_count(P, sl, qout, qin, run, self.c_o, self.c_i, self.n_o, self.n_i, con,
@@ -984,6 +1000,8 @@ class Engine:
         sinr = ls / (tot - self.rc[serv] * ls + self.noise)      # tot = ln @ rc of this step (rc unchanged)
         if self.fad_now is not None:                             # fast fading: capacity over the carrier
             sinr = self._eff_sinr(ln, self.fad_now, self.rc, slice(self.n_rlm, None), capacity_esm)
+        elif self.evm2:                                          # transmitter error (radio.tx_evm_pct)
+            sinr = self._evm(sinr)
         ok = con & (sinr >= self.qout)
         se = np.minimum(np.log2(1.0 + sinr), self.se_max)
         rate = self.rate
