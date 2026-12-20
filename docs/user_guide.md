@@ -1,6 +1,6 @@
 # HandoverLab user guide
 
-This guide covers version 2.12.0. It explains the ideas behind a run, the built-in
+This guide covers version 2.13.0. It explains the ideas behind a run, the built-in
 scenarios, the configuration keys, the command line, the Python API, how to write and check your own
 handover rule, event logs at their three levels and their fingerprints, the verification checks,
 what the metrics mean, and how to run a whole study: equal-budget tuning with automatic gates
@@ -423,7 +423,7 @@ failures in every reported setting of the urban macro card, the default from 1.4
 at 15-25 and 30-50 km/h (T310 radio-link failures; with beam failure detection on, mostly at the preamble limit of
 beam failure recovery). Not defaults.
 
-### SSB-based L1 measurement model (`protocol.l1_model`)
+### SSB-based L1 measurement model (`protocol.l1_model`, since 2.13.0)
 
 By default every 10 ms step is a sample of radio link monitoring and beam failure detection. A real UE measures
 the SSB, which a cell sends once per `ssb-periodicityServingCell` (TS 38.331; 5-160 ms, 20 ms in HandoverLab by
@@ -456,7 +456,11 @@ samples); it uses the NumPy step loop and is not available with `protocol.dc`, `
 SS-SINR and SS-RSRP of every SSB beam of every cell at step `i` of a radio chunk, with the engine's SS-SINR model
 and the cell in question in place of the serving one.
 
-### SSB index map, transmitter EVM and the handheld UE pattern
+In the comparison with real data ([real data](real-data.md#re-test-of-the-ssb-based-l1-model-and-of-three-more-options-2130)) the model
+passed its checks: the failures per km stay within twice those without it. It does not bring the simulated SS-SINR
+closer to the measurements (in the per-ray 8-beam setting the median lies 0.36 dB higher). Not a default.
+
+### SSB index map, transmitter EVM and the handheld UE pattern (since 2.13.0)
 
 Three further options, all off by default:
 
@@ -488,6 +492,10 @@ Three further options, all off by default:
   SINR and the data all carry it. It replaces `radio.ue_gain_db`, which must be 0; not with UE receive beams
   (`radio.beams.ue_panels`) or `layout.kind: ntn`. It changes the radio samples (part of the radio key). With
   `radio.penetration_db: 9`, `penetration_sd_db: 5` it gives a handheld phone in a car (TR 38.901 7.4.3.2).
+
+These three options and the car setting were tested against the real data with criteria registered before the runs
+([real data](real-data.md#re-test-of-the-ssb-based-l1-model-and-of-three-more-options-2130)): none lowers the about 6 dB gap of the median
+multi-beam SS-SINR by more than 0.41 dB, where 1.0 dB was needed, so all stay options.
 
 ```yaml
 radio:
@@ -626,12 +634,12 @@ output: results/metrics.csv
 | | `energy_p0_w`, `energy_slope`, `energy_ntrx` | `56`, `2.6`, `2` | cell power for the energy metrics (1.5.0; `energy_ntrx` since 2.1.0): EARTH model of a micro base station, Auer et al. 2011 Eq. 1 and Table 2 |
 | | `fast_fading`, `delay_spread_ns`, `fading_k_db` | `null`, `100`, `null` | (2.2.0) TDL fast fading of TR 38.901 clause 7.7.2 (`tdl-a` .. `tdl-e`), its RMS delay spread and an optional K-factor; radio-link monitoring and the rate then use effective SINRs ([guide](guides/fading.md)) |
 | | `penetration_db`, `penetration_sd_db` | `0`, `0` | optional (1.2.0): penetration loss of each user on all its links, drawn once per user (TR 38.901 clause 7.4.3.2: `9`, `5` for a user in a standard car, mean `20` with metallized windows; documented in 2.10.0, see [Settings closer to deployed networks](#settings-closer-to-deployed-networks-documented-values-not-defaults)); since 2.3.0 not for indoor users |
-| | `tx_evm_pct` | `0` | optional: transmitter EVM [%], 0-17.5 (TS 38.104 Table 6.5.2.2-1: 3.5 for 256QAM); (EVM / 100)^2 x the desired power is added to noise plus interference of every SINR of a link from a cell; engine-only (see [SSB index map, transmitter EVM and the handheld UE pattern](#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern)) |
-| | `ue_pattern` | `none` | optional: `tr38901_handheld` -- two elements of TR 38.901 Table 7.3-2 on a handheld device of clause 7.3 (Omega_UT,alpha uniform per user, Omega_UT,beta 45 deg), the mean of their linear gains towards each site replaces `ue_gain_db` (which must be 0) |
+| | `tx_evm_pct` | `0` | optional (2.13.0): transmitter EVM [%], 0-17.5 (TS 38.104 Table 6.5.2.2-1: 3.5 for 256QAM); (EVM / 100)^2 x the desired power is added to noise plus interference of every SINR of a link from a cell; engine-only (see [SSB index map, transmitter EVM and the handheld UE pattern](#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern-since-2130)) |
+| | `ue_pattern` | `none` | optional (2.13.0): `tr38901_handheld` -- two elements of TR 38.901 Table 7.3-2 on a handheld device of clause 7.3 (Omega_UT,alpha uniform per user, Omega_UT,beta 45 deg), the mean of their linear gains towards each site replaces `ue_gain_db` (which must be 0) |
 | | `o2i_model`, `o2i_d_in_max_m` | `low`, none | (2.3.0) O2I building penetration loss of the users of an `indoor: true` speed group (TR 38.901 clause 7.4.3.1): `low`, `high`, `low_a` (SMa) or `mixed` (half low, half high); upper end of the uniform variables of d2D-in (unset: 25 m UMa/UMi, 10 m RMa, SMa 10 m residential / 25 m commercial) ([guide](guides/suburban-o2i.md)) |
 | | `map_res_m` | `1` | radio-map resolution (street grid) |
 | | `scs_khz` | none | optional (1.10.0): subcarrier spacing for SS-RSRP per resource element; unset: 30 kHz up to 7.125 GHz, 120 kHz above |
-| | `beams` | none | optional (1.10.0): sectors with SSB beams, beam management and beam failure recovery (see [Beams and several carriers](#beams-and-several-carriers-since-1100)); `beams.angular_spread` (2.10.0, default `none`): `tr38901` the expected beam gains over the departure power angular spectrum of TR 38.901 clause 7.5, UMa and UMi only (see [Angular spread at the beams](#angular-spread-at-the-beams-radiobeamsangular_spread-since-2100)), `per_ray` (2.12.0) the power-weighted gains over the rays of an explicit clause 7.5 realisation per link (see [Per-ray beam gains](#per-ray-beam-gains-radiobeamsangular_spread-per_ray-since-2120)); `beams.per_ray_prune_db` (2.12.0, default `40`; `null`: no pruning): pairs this far below the user's strongest cell keep the geometric gain; `beams.bfd_filter` (2.12.0, default `exp`): `window` the beam failure detection quality as the mean over the last T_Evaluate_BFD_SSB of TS 38.133 8.5.2.2 (see [Window filters](#window-filters-of-link-monitoring-and-beam-failure-detection-since-2120)); `beams.ssb_index_map` (default `same`): `random` a fixed random SSB index-to-beam permutation per cell for the SS-SINR interference (with `ssb_sinr: ssb`; see [SSB index map, transmitter EVM and the handheld UE pattern](#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern)) |
+| | `beams` | none | optional (1.10.0): sectors with SSB beams, beam management and beam failure recovery (see [Beams and several carriers](#beams-and-several-carriers-since-1100)); `beams.angular_spread` (2.10.0, default `none`): `tr38901` the expected beam gains over the departure power angular spectrum of TR 38.901 clause 7.5, UMa and UMi only (see [Angular spread at the beams](#angular-spread-at-the-beams-radiobeamsangular_spread-since-2100)), `per_ray` (2.12.0) the power-weighted gains over the rays of an explicit clause 7.5 realisation per link (see [Per-ray beam gains](#per-ray-beam-gains-radiobeamsangular_spread-per_ray-since-2120)); `beams.per_ray_prune_db` (2.12.0, default `40`; `null`: no pruning): pairs this far below the user's strongest cell keep the geometric gain; `beams.bfd_filter` (2.12.0, default `exp`): `window` the beam failure detection quality as the mean over the last T_Evaluate_BFD_SSB of TS 38.133 8.5.2.2 (see [Window filters](#window-filters-of-link-monitoring-and-beam-failure-detection-since-2120)); `beams.ssb_index_map` (2.13.0, default `same`): `random` a fixed random SSB index-to-beam permutation per cell for the SS-SINR interference (with `ssb_sinr: ssb`; see [SSB index map, transmitter EVM and the handheld UE pattern](#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern-since-2130)) |
 | | `layers` | none | optional (1.10.0): further carriers with their own cells, e.g. a 28 GHz small-cell layer under a 3.5 GHz macro layer; since 1.11.0 a layer may set its own `shadow_los_db`, `shadow_nlos_db`, `shadow_decorr_m` and `los_corr_m` |
 | `protocol` | `step_s` | `0.01` | simulation step |
 | | `l1_period_s` | `0.04` | L1 sample period (multiple of `step_s`) |
@@ -660,8 +668,8 @@ output: results/metrics.csv
 | | `fr2_power_class` | `3` | FR2 UE power class: sets M_meas of TS 38.133 9.2.5.1 and 9.3.4 (1.10.0) |
 | | `rlm_eval` | `fixed` | `ts38133` (1.10.0): Qout / Qin windows from TS 38.133 Tables 8.1.2.2-1/-2 for the serving cell's frequency range (FR2: 1.6 s / 0.8 s at T_SSB 20 ms) instead of `qout_window_s` / `qin_window_s` |
 | | `rlm_filter` | `exp` | `window` (2.12.0): the Qout / Qin qualities as the means over the last T_Evaluate_out / T_Evaluate_in (TS 38.133 8.1.2.2) instead of the exponential filter with those time constants; not with `dc` (see [Window filters](#window-filters-of-link-monitoring-and-beam-failure-detection-since-2120)) |
-| | `l1_model` | `step` | `ssb`: link monitoring and beam failure detection sampled at the SSB occasions only, and the reported SS-SINR over the TS 38.133 measurement period (`engine.rep_sinr_db`); see [SSB-based L1 measurement model](#ssb-based-l1-measurement-model-protocoll1_model) |
-| | `l1_sinr_error_db` | 0 | with `l1_model: ssb`: standard deviation [dB] of a Gaussian error of the reported SS-SINR, one draw per measurement period |
+| | `l1_model` | `step` | (2.13.0) `ssb`: link monitoring and beam failure detection sampled at the SSB occasions only, and the reported SS-SINR over the TS 38.133 measurement period (`engine.rep_sinr_db`); see [SSB-based L1 measurement model](#ssb-based-l1-measurement-model-protocoll1_model-since-2130) |
+| | `l1_sinr_error_db` | 0 | (2.13.0) with `l1_model: ssb`: standard deviation [dB] of a Gaussian error of the reported SS-SINR, one draw per measurement period |
 | | `dc` | `null` | (2.3.0) dual connectivity, NR-DC of TS 37.340: `{scg_layer, add_thresh_dbm, add_ttt_s, change_off_db, change_ttt_s, release_thresh_dbm, release_ttt_s, prep_s, exec_s, on_mcg_ho}` with defaults first layer, `-110`, `0.16`, `3`, `0.16`, `-120`, `0.16`, `protocol.prep_s`, `protocol.exec_s`, `keep`: an SCG on the cells of one layer next to the MCG ([guide](guides/dual-connectivity.md)) |
 | | `ns3_oos_rx`, `ns3_ins_rx`, `ns3_ctrl_hz`, `ns3_ctrl_per_ue_hz` | `null`, `100`, `206`, `16.5` | (2.7.0) link monitoring as ns-3 / 5G-LENA v5.1 implements it, not 3GPP: out-of-sync after `ns3_oos_rx` consecutive control receptions below Qout, in-sync after `ns3_ins_rx` above Qin while T310 runs, at `ns3_ctrl_hz` + `ns3_ctrl_per_ue_hz` x (users of the cell) receptions per second; `null`: the 3GPP model; base engine only; DAPS source-link monitoring is not applied with it; used by `NS3_LIKE_SETTING`, not validated ([calibration](calibration.md#the-ns-3-like-setting-270)) |
 | | `rlm_interference`, `rlm_rs_type`, `rlm_ssb_overlap`, `rlm_bg_se` | `static`, `ssb`, `1`, `2` | (2.8.0) optional, off by default: `dynamic` takes the link-monitoring SINR over the RLM-RS resource elements (TS 38.215 5.1.5, 5.1.6; TS 38.133 A.6.5.1.1 NOTE 3) with every neighbour's activity of the step: background FTP bursts (time-varying interference, TR 36.814 A.2.1.3; Poisson arrivals, Table A.2.1.3.1-1, TR 36.872 A.1.1) of `traffic.ftp_file_bytes` at a resource utilisation equal to the cell's background load, sent at `rlm_bg_se` bit/s/Hz (an assumption), plus the share used by the simulated users; `rlm_rs_type` (SSB or CSI-RS, TS 38.133 8.1.1): `csi-rs` -- the CSI-RS sees that activity; `ssb` -- a share `rlm_ssb_overlap` of the SSB meets the neighbours' SSBs, sent whatever the load (1: a synchronous network with the same SSB positions; 3GPP does not say whether neighbour SSBs overlap, TS 38.133 7.7.1); replaces `lm_load` (needs `lm_load: null`, `lm_load_per_ue: 0`); base engine only; a sensitivity option, not validated ([calibration](calibration.md#dynamic-interference-on-link-monitoring)) |

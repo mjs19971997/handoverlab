@@ -414,6 +414,50 @@ Gaps that remain: a multi-beam SS-SINR about 5 dB above the measured median with
 detection on that end at the preamble limit of beam failure recovery. As in the earlier sections, these are re-tests
 on data used before, with no hold-out, and nothing was fitted.
 
+## Re-test of the SSB-based L1 model and of three more options (2.13.0)
+
+HandoverLab 2.13.0 adds the SSB-based L1 model, `protocol.l1_model: ssb` with `protocol.l1_sinr_error_db` (see the
+[user guide](user_guide.md#ssb-based-l1-measurement-model-protocoll1_model-since-2130)), and three options aimed at
+the multi-beam optimism that the per-ray beam gains leave: `radio.beams.ssb_index_map: random`, `radio.tx_evm_pct`
+and `radio.ue_pattern: tr38901_handheld` (see the
+[user guide](user_guide.md#ssb-index-map-transmitter-evm-and-the-handheld-ue-pattern-since-2130)). All are off by
+default. The criteria were registered before any run. Card, speed classes, seeds and rule are those of the previous
+section. The **base** is MPQL (8 SSB beams with per-ray gains, the SS-SINR and the LOS-state process, beam failure
+detection on, exponential filters) plus the L1 model with a 1.82 dB error; a run with the L1 model is compared through
+its reported SS-SINR. Each option was added alone to the base, with its value from a 3GPP text and no other value
+tried. The car setting uses existing keys: UE antenna gain 0 dBi, and at 15-50 km/h the car penetration loss of TR
+38.901 clause 7.4.3.2 (9 dB mean, 5 dB standard deviation).
+
+The **gap** below is the simulated median SS-SINR minus the measured one, averaged over the three primary NR rows. An
+option was to be kept only if it lowered the gap of the base by at least 1.0 dB without losing a primary or a judged
+row and without raising the failures beyond 1.5 times those of the base (or the base plus 0.5 per km).
+
+| Setting | Gap (dB) | Change from the base (dB) | Primary NR rows passed (of 3) | Failures per km, 15-25 / 30-50 km/h | Judged rows passed (of 10) |
+|---|---|---|---|---|---|
+| MPQL without the L1 model (2.12.0, reference) | 5.66 | | 2 | 3.53 / 3.25 | 3 |
+| Base: MPQL with the L1 model | 6.03 | | 2 | 3.47 / 3.23 | 3 |
+| + `ssb_index_map: random` | 5.99 | -0.03 | 2 | 3.44 / 3.17 | 3 |
+| + `tx_evm_pct: 3.5` | 5.62 | -0.41 | 3 | 3.50 / 3.25 | 3 |
+| + car setting | 5.66 | -0.36 | 2 | 3.09 / 2.89 | 3 |
+| + `ue_pattern: tr38901_handheld` with the car setting | 5.63 | -0.39 | 2 | 3.12 / 2.93 | 3 |
+| + window filters | 6.04 | +0.02 | 2 | 5.70 / 5.81 | 3 |
+
+- **No option was kept.** The largest gain is 0.41 dB (transmitter EVM), where 1.0 dB was needed. The EVM floor acts
+  on the upper tail: on the Vienna NR row the 90th percentile moves from 7.56 to 2.82 dB above the measured one, the
+  median by only 0.23 dB.
+- **The L1 model passed its checks:** the failures per km stay within the registered limit of twice those without it
+  (per-ray setting above; default 1.52 / 1.71 against 1.48 / 1.70), and every test passes with the golden fingerprints
+  unchanged. It does not make the SS-SINR more realistic: it adds 0.36 dB to the gap of the per-ray setting, mostly one
+  1 dB step of a DoNext row (reported in whole dB). With the default antenna the gap moves from 2.47 to 2.55 dB, the
+  three primary rows still pass, and 1 of the 10 judged rows passes instead of 2.
+- **The window filters** with the L1 model again raise the failures, in the default setting from 1.52 / 1.71 to
+  14.76 / 9.23 per km.
+- The car setting and the handheld pattern change the serving cell and the interferers alike, so the SS-SINR hardly
+  moves. A likely place for the remaining gap is the interference and geometry of the card (site layout, neighbour
+  load, antenna tilt); this is a hypothesis that was not tested.
+
+These are re-tests on data used before; no hold-out data were used, nothing was fitted and no default changes.
+
 ## Limits
 
 - Real deployments differ from the card: sectorised irregular sites (nearest-site distance about 400-600 m),

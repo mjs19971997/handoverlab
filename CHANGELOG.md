@@ -7,7 +7,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
-No change of defaults or results: the new options are off by default and every golden fingerprint is unchanged.
+## [2.13.0] - 2026-12-20
+
+No change of defaults or results: five new documented keys, all off by default, and every golden fingerprint is
+unchanged. An SSB-based L1 measurement model passed its own checks. Three options against the remaining multi-beam
+SS-SINR optimism, and a car setting made of existing keys, were tested against the real data with criteria registered
+before the runs; none met them (the largest gain was 0.41 dB where 1.0 dB was needed), so all stay options
+([real data](docs/real-data.md#re-test-of-the-ssb-based-l1-model-and-of-three-more-options-2130)).
 
 ### Added
 
@@ -54,6 +60,30 @@ No change of defaults or results: the new options are off by default and every g
   the L1 period, and enters the site gain (RSRP, SINR desired and interference, data, every beam and layer).
   Replaces `radio.ue_gain_db` (must be 0); not with UE receive beams or NTN. Part of the radio key.
   `channel.antenna.handheld_ue_gain_db` gives the gain.
+
+### Validation
+
+- Base of the re-test: per-ray 8-beam setting with the LOS-state process and the SS-SINR, plus the L1 model with a
+  1.82 dB error; its median SS-SINR lies 6.03 dB above the measured one (mean of the 3 primary NR rows). Change of
+  that gap with one option added: `ssb_index_map: random` -0.03 dB, `tx_evm_pct: 3.5` -0.41 dB, UE gain 0 dBi with
+  9 / 5 dB car loss -0.36 dB, `ue_pattern: tr38901_handheld` with the car loss -0.39 dB, window filters +0.02 dB.
+- The L1 model keeps the failures per km within the registered limit of twice those without it (default 1.52 / 1.71
+  against 1.48 / 1.70 at 15-25 / 30-50 km/h). It does not close the gap: it adds 0.36 dB to it.
+- No hold-out data were used, nothing was fitted and no default changes.
+
+### Documentation
+
+- User-guide sections on the SSB-based L1 model and on the three options, and their rows in the key table;
+  standard-compliance rows (TS 38.133 8.1.2.2, 8.5.2.2, 9.2.5.2 and 10.1; TS 38.213 4.1; TS 38.104 6.5.2.2;
+  TR 38.901 clause 7.3); real-data section on the re-test.
+- Standard compliance corrected: beam failure recovery has been modelled since 1.10.0 (`radio.beams`), so the
+  comparison with ns-3 no longer says that neither simulator models it.
+
+### Tests
+
+- `tests/test_l1_model.py` (the occasion grid, the windows and coefficients, the reported SS-SINR, shared radio,
+  validation) and `tests/test_v3_candidates.py` (SSB index map, transmitter EVM, handheld element and device gains);
+  the sharing-rule test covers the engine-only `radio` keys. Every golden fingerprint is unchanged.
 
 ## [2.12.0] - 2026-11-12
 
@@ -1753,7 +1783,8 @@ First alpha release (stage 1: the core simulator).
 - Documentation: README, user guide, contribution guide, citation file; CI on Linux, Windows and
   macOS with Python 3.9-3.12.
 
-[Unreleased]: https://github.com/mjs19971997/handoverlab/compare/v2.12.0...HEAD
+[Unreleased]: https://github.com/mjs19971997/handoverlab/compare/v2.13.0...HEAD
+[2.13.0]: https://github.com/mjs19971997/handoverlab/compare/v2.12.0...v2.13.0
 [2.12.0]: https://github.com/mjs19971997/handoverlab/compare/v2.11.1...v2.12.0
 [2.11.1]: https://github.com/mjs19971997/handoverlab/compare/v2.11.0...v2.11.1
 [2.11.0]: https://github.com/mjs19971997/handoverlab/compare/v2.10.1...v2.11.0

@@ -12,7 +12,7 @@ received-power-level radio model from TR 38.901 (TR 38.811 for the satellite) (o
 and several carriers), an L3-filtered measurement chain, a radio-link failure model, and an
 outcome label for every handover attempt.
 
-> **Status: 2.12.0** (`python -m pip install handoverlab`). The public surface (configuration and
+> **Status: 2.13.0** (`python -m pip install handoverlab`). The public surface (configuration and
 > result formats with a schema version, the rule interface, metric names, commands and the
 > documented Python names) follows the [stability policy](https://github.com/mjs19971997/handoverlab/blob/main/docs/stability.md): within 2.x it only grows,
 > and anything removed is deprecated first. 2.0.0 makes the 3GPP values the defaults (the protocol profile,
@@ -194,10 +194,10 @@ the clause-by-clause detail is in [standard compliance](https://github.com/mjs19
 |---|---|---|---|
 | Layouts | `street_grid` (TR 37.885 urban grid), `open_area`, `highway` (TR 37.885 / TR 36.885, wrap-around), `indoor` (TR 38.901 office), `ntn` (one LEO satellite, TR 38.821); explicit site lists | sites on the pavement with small cells (urban cards); the TR 37.885 urban macro grid without wrap-around (`urban-macro-tr37885-4ghz`) | several satellites |
 | Channel | TR 38.901 path loss and LOS (UMi, UMa, RMa, SMa, InH), LOS from buildings, spatially consistent LOS and shadowing, car and O2I building penetration loss, radio maps from a file (clause 8), TR 38.811 for the satellite | received power per site and step with a slow time-varying component; indoor users keep the LOS state and shadowing of their position; optional TDL fast fading with effective SINRs (clause 7.7.2, since 2.2.0); options (2.10.0): beam gains over the expected angular spectrum of clause 7.5 and blockage model A (clause 7.6.4.1) on the expected arrival spectrum, not per cluster; option (2.12.0): beam gains over the rays of an explicit clause 7.5 realisation per link (power form, with blockage per cluster) | CDL and the full fast-fading model of clause 7.5, MIMO |
-| Beams and carriers | SSB beams per sector, cell quality from beams, beam failure detection and recovery, several carriers with gaps and Event A5; dual connectivity (NR-DC: SN addition, PSCell change, SN release, SCG failure; option since 2.3.0) | the TR 38.901 antenna element and DFT beams; isotropic UE unless UE receive panels are set (option since 2.4.0); the SCG as one PSCell with a full-buffer share | UE transmit beams and polarisation, conditional PSCell change, fast MCG recovery |
+| Beams and carriers | SSB beams per sector, cell quality from beams, beam failure detection and recovery, several carriers with gaps and Event A5; dual connectivity (NR-DC: SN addition, PSCell change, SN release, SCG failure; option since 2.3.0) | the TR 38.901 antenna element and DFT beams; isotropic UE unless UE receive panels (option since 2.4.0) or the handheld element pattern of TR 38.901 clause 7.3 (option since 2.13.0) are set; the SCG as one PSCell with a full-buffer share | UE transmit beams and polarisation, conditional PSCell change, fast MCG recovery |
 | Mobility | street-following vehicles (60 km/h, two lanes), highway lanes at 70/140 km/h, a train at 350 km/h (TR 38.854), random waypoints, pedestrians | constant speed per user | handheld rotation; body blockage only as the option `radio.blockage: a` (TR 38.901 blockage model A, 2.10.0), model B not modelled |
 | Traffic and load | constant rates per 5QI, full buffer, periodic, FTP model 3; cell load drives interference; options: a slot scheduler (`protocol.scheduler`: round robin or proportional fair) with the MCS, TBS and HARQ of TS 38.214 (since 2.2.0), and user-plane buffers at handover (`protocol.buffers`: simplified PDCP / RLC in AM or UM with Xn data forwarding, since 2.3.0) | by default the rate from the SINR (Shannon-type mapping) without a scheduler; with the scheduler the channel is held for the 10 ms step and the MCS is chosen from the SINR of one measurement interval earlier (no CSI reports); buffers: downlink only, one bearer per user, the interruption quantised to the measurement interval; both options need the base engine (no beams, layers, NTN or TS 38.133 periods) | uplink data, CSI-based link adaptation, PDCP reordering and status reports at the UE, TCP and applications |
-| Measurements | L1 samples with error, TS 38.331 L3 filter, TS 38.133 measurement periods and gaps (option) | wideband RSRP; SS-RSRP per resource element with beams/carriers | RSRQ, CSI reporting |
+| Measurements | L1 samples with error, TS 38.331 L3 filter, TS 38.133 measurement periods and gaps (option); SSB-occasion sampling and the reported SS-SINR (option since 2.13.0) | wideband RSRP; SS-RSRP per resource element with beams/carriers | RSRQ, CSI reporting |
 | Procedures | baseline (A3), CHO, DAPS, LTM, conditional LTM, CHO with D1/D2 for satellites, A3/A5 between carriers; rules `a3`, `a3a5`, `a3_mro`, `a3_bandit`, `dqn`, `a3_pred`, `cho`, `cho_d2`, `daps`, `ltm`, `cltm` | fixed preparation, command and execution delays; re-establishment always succeeds after a fixed outage | condEventT1, RACH-less NTN handover, Xn signalling in detail |
 | Failure model | Qout/Qin with windows, N310/N311/T310, T304, command received during T310, re-establishment, link-monitoring restart; option (2.8.0, `protocol.rlm_interference: dynamic`): time-varying, load-dependent interference on SSB- or CSI-RS-based link monitoring from FTP burst traffic (TR 36.814, TR 36.872) | Qout/Qin as SINR thresholds (TR 36.839 values) instead of the BLER of a hypothetical PDCCH; by default the interferers' smoothed data load at link monitoring; with the option, what meets the RLM-RS (RLM-RS type, SSB overlap) is an assumption, since 3GPP does not fix it | BLER-based link monitoring; the absolute failure level is not calibrated: with equal run lengths the default gives 0.17-0.32 of ns-3's and the ns-3 comparison setting 0.5-1.3 depending on the set, passing the pre-registered checks on 1 of 4 fresh ns-3 sets (V4); the ns-3-like option (2.7.0) imitates ns-3's failure detection but is not validated (right at long time-to-trigger, far too few failures at short); the dynamic link-monitoring interference (2.8.0) is a sensitivity option, not validated, that gives from far below ns-3's failure level (CSI-RS, light traffic) to 2.8-15 times it (aligned SSBs): compare rules with each other, for a stated RLM configuration |
 | Time | 10 ms step by default (`protocol.step_s`); the effect of the step is measured in [time step](https://github.com/mjs19971997/handoverlab/blob/main/docs/time-step.md) | events rounded to the step | sub-slot timing |
@@ -306,6 +306,13 @@ To run your own study in both simulators, `handoverlab ns3 export|import|compare
 
 ## What's new
 
+- **2.13.0**: an SSB-based L1 measurement model (`protocol.l1_model: ssb`): link monitoring and beam failure
+  detection sample only at the SSB occasions, and the reported SS-SINR is kept over the TS 38.133 measurement period.
+  Also `radio.beams.ssb_index_map` (SSB indices mapped to beams per cell), `radio.tx_evm_pct` (transmitter EVM of TS
+  38.104) and `radio.ue_pattern` (handheld UE antenna of TR 38.901 clause 7.3). All are off by default. The L1 model
+  passed its own checks; the other options were tested against the real data with criteria registered before the
+  runs, and none met them (the largest gain was 0.41 dB where 1.0 dB was needed)
+  ([real data](https://github.com/mjs19971997/handoverlab/blob/main/docs/real-data.md#re-test-of-the-ssb-based-l1-model-and-of-three-more-options-2130)). No change of defaults or results.
 - **2.12.0**: three options from the 3GPP texts, all off by default, tested against the real data in two rounds with
   criteria registered before the runs ([real
   data](https://github.com/mjs19971997/handoverlab/blob/main/docs/real-data.md#re-test-with-per-ray-beam-gains-and-the-window-filters-2120)):
@@ -639,10 +646,13 @@ the pages are plain Markdown in [docs/](https://github.com/mjs19971997/handoverl
     and blockage model A 1.6 times faster; no change of results.
 37. 2.11.1: compiled loops for blockage model A with `run.backend: numba`, 1.8 times
     faster radio samples on the FR2 card; no change of results.
-38. **2.12.0 (this release)**: per-ray beam gains from TR 38.901 clause 7.5 and window filters for link
+38. 2.12.0: per-ray beam gains from TR 38.901 clause 7.5 and window filters for link
     monitoring and beam failure detection from TS 38.133 (not defaults), tested against the real data;
     no change of results.
-39. Later (planned, not done), staying a handover simulator: why HandoverLab has too few failures at short
+39. **2.13.0 (this release)**: an SSB-based L1 measurement model, a per-cell SSB index map, the
+    transmitter EVM and the handheld UE pattern of TR 38.901 (not defaults), tested against the real
+    data; no change of results.
+40. Later (planned, not done), staying a handover simulator: why HandoverLab has too few failures at short
     time-to-trigger under the ns-3-like detection; field data on radio-link failures, which a link-monitoring
     interference model would need before it could become a default; the effect of a handover on what the user
     sees (simple TCP and application models on top of the buffers), MIMO as an SINR gain and hundreds of
