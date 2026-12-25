@@ -7,6 +7,34 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [2.13.1] - 2026-12-25
+
+The dashboard starts on Windows computers where port 8501 is in use or reserved by the system. No change of the
+simulation, its defaults or results.
+
+### Added
+
+- `handoverlab gui` passes options of Streamlit on: every option with a dot in its name
+  (`--server.maxUploadSize 500`) and everything after `--`. `--server.port` and `--server.address` are refused with a
+  pointer to `--port` and `--address`; other unknown options stay errors.
+- `handoverlab gui` prints the address to open (`Dashboard: http://127.0.0.1:8501`).
+- Dashboard guide: what to do when the dashboard does not start
+  ([guide](docs/guides/dashboard.md#if-the-dashboard-does-not-start)).
+
+### Changed
+
+- The dashboard listens on `127.0.0.1` by default instead of `localhost`.
+
+### Fixed
+
+- Without `--port`, `handoverlab gui` no longer stops when port 8501 cannot be opened: it takes the next free port
+  and says so in one line.
+- A port named with `--port` that cannot be used is refused with exit code 2 and the real cause: in use by another
+  program, or reserved by Windows (WinError 10013), with the command that lists the reserved ranges. Before, both
+  appeared as "Port N is not available".
+- `--port 3000` is refused with the reason: Streamlit keeps this port for its development mode, and with Streamlit
+  1.40 or older the browser then connects to port 8501 ("Connection failed"). It is never picked automatically.
+
 ## [2.13.0] - 2026-12-20
 
 No change of defaults or results: five new documented keys, all off by default, and every golden fingerprint is
@@ -1783,7 +1811,8 @@ First alpha release (stage 1: the core simulator).
 - Documentation: README, user guide, contribution guide, citation file; CI on Linux, Windows and
   macOS with Python 3.9-3.12.
 
-[Unreleased]: https://github.com/mjs19971997/handoverlab/compare/v2.13.0...HEAD
+[Unreleased]: https://github.com/mjs19971997/handoverlab/compare/v2.13.1...HEAD
+[2.13.1]: https://github.com/mjs19971997/handoverlab/compare/v2.13.0...v2.13.1
 [2.13.0]: https://github.com/mjs19971997/handoverlab/compare/v2.12.0...v2.13.0
 [2.12.0]: https://github.com/mjs19971997/handoverlab/compare/v2.11.1...v2.12.0
 [2.11.1]: https://github.com/mjs19971997/handoverlab/compare/v2.11.0...v2.11.1

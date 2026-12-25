@@ -19,8 +19,9 @@ Commands
         Write the Markdown/HTML report of a study directory.
     status STUDY|DIR [-o DIR] [--workers N]
         Finished, failed and remaining jobs per stage and the time still needed.
-    gui [--port N] [--address A] [--headless]
-        Start the browser dashboard (needs ``pip install handoverlab[gui]``).
+    gui [--port N] [--address A] [--headless] [--SECTION.OPTION VALUE ...]
+        Start the browser dashboard (needs ``pip install handoverlab[gui]``); options
+        with a dot, such as ``--server.maxUploadSize 500``, go to ``streamlit run``.
     ns3 export STUDY --out DIR [--program FILE] [--force]
     ns3 import RESULTS.zip|DIR --out REF.json
     ns3 compare STUDY REF.json [--comparison | --ns3-like] [--workers N] [-o OUT] [limits]
@@ -181,7 +182,8 @@ def _cmd_status(args) -> int:
 
 def _cmd_gui(args) -> int:
     from .gui import launch
-    return launch(port=args.port, headless=args.headless, address=args.address)
+    return launch(port=args.port, headless=args.headless, address=args.address,
+                  extra=args.streamlit_options)
 
 
 def _study_root(study, out):
@@ -399,9 +401,11 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument("-o", "--output", metavar="DIR", help="study directory (for a study file; default: its 'output')")
     ss.add_argument("--workers", type=int, help="workers assumed for the estimate (default: those of the last session)")
     ss.set_defaults(func=_cmd_status)
-    g = sub.add_parser("gui", help="start the browser dashboard (pip install handoverlab[gui])")
-    g.add_argument("--port", type=int, default=8501, help="port of the local server (default 8501)")
-    g.add_argument("--address", default="localhost", help="address to listen on (default localhost)")
+    g = sub.add_parser("gui", help="start the browser dashboard (pip install handoverlab[gui])",
+                       epilog="Options with a dot in the name (--server.maxUploadSize 500), and everything after "
+                              "--, are passed to 'streamlit run'.")
+    g.add_argument("--port", type=int, help="port of the local server (default: 8501, or the next free one)")
+    g.add_argument("--address", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
     g.add_argument("--headless", action="store_true", help="do not open a browser window")
     g.set_defaults(func=_cmd_gui)
     n3 = sub.add_parser("ns3", help="export a study to ns-3 / 5G-LENA, import its results, compare (F1-F4)")
@@ -448,9 +452,23 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _parse(parser: argparse.ArgumentParser, argv: List[str]) -> argparse.Namespace:
+    """Parse the command line; ``gui`` keeps the options of Streamlit (``--section.option``) apart."""
+    if argv[:1] != ["gui"]:
+        return parser.parse_args(argv)
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args, extra = parser.parse_known_args(argv[:cut])
+    wrong = [a for i, a in enumerate(extra)                   # a typing error, not an option of Streamlit
+             if (a.startswith("--") and "." not in a.split("=")[0]) or (i == 0 and not a.startswith("--"))]
+    if wrong:
+        parser.error("unrecognized arguments: %s" % " ".join(wrong))
+    args.streamlit_options = extra + argv[cut + 1:]
+    return args
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = _parse(parser, sys.argv[1:] if argv is None else list(argv))
     if not getattr(args, "func", None):
         parser.print_help()
         return 1

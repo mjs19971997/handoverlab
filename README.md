@@ -12,7 +12,7 @@ received-power-level radio model from TR 38.901 (TR 38.811 for the satellite) (o
 and several carriers), an L3-filtered measurement chain, a radio-link failure model, and an
 outcome label for every handover attempt.
 
-> **Status: 2.13.0** (`python -m pip install handoverlab`). The public surface (configuration and
+> **Status: 2.13.1** (`python -m pip install handoverlab`). The public surface (configuration and
 > result formats with a schema version, the rule interface, metric names, commands and the
 > documented Python names) follows the [stability policy](https://github.com/mjs19971997/handoverlab/blob/main/docs/stability.md): within 2.x it only grows,
 > and anything removed is deprecated first. 2.0.0 makes the 3GPP values the defaults (the protocol profile,
@@ -306,6 +306,10 @@ To run your own study in both simulators, `handoverlab ns3 export|import|compare
 
 ## What's new
 
+- **2.13.1**: the dashboard starts on Windows computers where port 8501 is in use or reserved by the system: it moves
+  to a free port by itself and prints the address to open. A port asked for with `--port` that cannot be used is refused
+  with the real cause, and options of Streamlit can be passed through `handoverlab gui`
+  ([dashboard guide](https://github.com/mjs19971997/handoverlab/blob/main/docs/guides/dashboard.md#if-the-dashboard-does-not-start)). No change of results.
 - **2.13.0**: an SSB-based L1 measurement model (`protocol.l1_model: ssb`): link monitoring and beam failure
   detection sample only at the SSB occasions, and the reported SS-SINR is kept over the TS 38.133 measurement period.
   Also `radio.beams.ssb_index_map` (SSB indices mapped to beams per cell), `radio.tx_evm_pct` (transmitter EVM of TS
@@ -507,7 +511,7 @@ Or explore in the browser:
 
 ```bash
 python -m pip install "handoverlab[gui]"
-handoverlab gui                      # http://localhost:8501, on your computer only
+handoverlab gui                      # http://127.0.0.1:8501 (or the next free port), on your computer only
 ```
 
 ## Example
@@ -649,10 +653,12 @@ the pages are plain Markdown in [docs/](https://github.com/mjs19971997/handoverl
 38. 2.12.0: per-ray beam gains from TR 38.901 clause 7.5 and window filters for link
     monitoring and beam failure detection from TS 38.133 (not defaults), tested against the real data;
     no change of results.
-39. **2.13.0 (this release)**: an SSB-based L1 measurement model, a per-cell SSB index map, the
+39. 2.13.0: an SSB-based L1 measurement model, a per-cell SSB index map, the
     transmitter EVM and the handheld UE pattern of TR 38.901 (not defaults), tested against the real
     data; no change of results.
-40. Later (planned, not done), staying a handover simulator: why HandoverLab has too few failures at short
+40. **2.13.1 (this release)**: the dashboard finds a free port by itself and names the real cause when a
+    requested port cannot be used; no change of results.
+41. Later (planned, not done), staying a handover simulator: why HandoverLab has too few failures at short
     time-to-trigger under the ns-3-like detection; field data on radio-link failures, which a link-monitoring
     interference model would need before it could become a default; the effect of a handover on what the user
     sees (simple TCP and application models on top of the buffers), MIMO as an SINR gain and hundreds of

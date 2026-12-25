@@ -131,7 +131,8 @@ python -m pip install -e ".[gui]"
 handoverlab gui
 ```
 
-The dashboard opens at http://localhost:8501 and runs on your computer only. See the
+The dashboard opens at http://127.0.0.1:8501 and runs on your computer only; if port 8501 is taken it uses the
+next free port and prints the address. See the
 [dashboard guide](../guides/dashboard.md).
 
 ## Next

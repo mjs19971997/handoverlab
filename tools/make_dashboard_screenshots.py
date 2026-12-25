@@ -9,7 +9,7 @@ The browser is Microsoft Edge or Chrome in headless mode, driven through the Chr
 websocket client of the ``websockets`` package (a dependency of Streamlit).  Start the dashboard first, then:
 
     handoverlab gui --port 8611 --headless
-    python tools/make_dashboard_screenshots.py --url http://localhost:8611 --browser "C:/.../msedge.exe"
+    python tools/make_dashboard_screenshots.py --url http://127.0.0.1:8611 --browser "C:/.../msedge.exe"
 
 The run takes about two minutes.  The screenshots are 1440 x 1080 pixels.
 """
@@ -175,7 +175,7 @@ def find_browser() -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--url", default="http://localhost:8501", help="address of the running dashboard")
+    ap.add_argument("--url", default="http://127.0.0.1:8501", help="address of the running dashboard")
     ap.add_argument("--browser", default=None, help="path of msedge.exe or chrome.exe")
     ap.add_argument("--debug-port", type=int, default=9333)
     ap.add_argument("--out", default=OUT, help="folder of the PNG files")

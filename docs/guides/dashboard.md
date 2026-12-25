@@ -6,11 +6,16 @@ No account, server or domain is needed and nothing is sent anywhere.
 
 ```bash
 python -m pip install -e ".[gui]"          # Streamlit and matplotlib; the core package needs neither
-handoverlab gui                            # opens http://localhost:8501
+handoverlab gui                            # opens http://127.0.0.1:8501, or the next free port
 handoverlab gui --port 8600 --headless     # another port, no browser window (open the address yourself)
 ```
 
-Stop it with Ctrl+C in the terminal.
+The command prints the address to open (`Dashboard: http://127.0.0.1:8501`). Stop it with Ctrl+C in the terminal.
+
+Without `--port` the dashboard uses port 8501; if that port cannot be opened it takes a free one and says so.
+A port named with `--port` is used as it is or refused with the reason, never replaced. `--address` sets the address to
+listen on; the default 127.0.0.1 can be reached from your own computer only. Options of Streamlit, all with a dot in
+the name, are passed on (`handoverlab gui --server.maxUploadSize 500`); `streamlit run --help` lists them.
 
 ![Dashboard: map of the users coloured by serving cell](../images/dashboard.png)
 
@@ -77,3 +82,30 @@ logic.map_figure(out, rule=1, frame=40).savefig("map.png")
 ```
 
 For studies (tuning, gates, paired tests) use the command line; the dashboard is for exploring.
+
+## If the dashboard does not start
+
+These problems are seen mostly on Windows.
+
+- **`port N is in use by another program`.** Leave `--port` out, or name another port. On Windows
+  `netstat -ano | findstr :8501` shows the number of the process that holds port 8501.
+- **`port N is reserved by Windows (WinError 10013)`.** Windows keeps ranges of ports for Hyper-V, WSL and Docker. No
+  program is using the port, but Windows does not hand it out. The ranges can change after a restart; this command lists
+  them:
+
+  ```powershell
+  netsh interface ipv4 show excludedportrange protocol=tcp
+  ```
+
+  Leave `--port` out, or name a port outside the listed ranges.
+- **Port 3000.** It is refused: Streamlit keeps this port for its development mode. With Streamlit 1.40 or older the
+  page then connects to port 8501 instead of its own server and shows `Connection failed`.
+- **The page opens but stays at "Connecting" or shows "Connection failed".** Open exactly the address that the command
+  printed, and check that the command is still running in its terminal. The old address `localhost` can lead to another
+  program on some computers; the dashboard therefore uses 127.0.0.1.
+- **`Port N is not available` from version 2.13.0 or older.** This message of Streamlit hides which of the two causes
+  above applies. Update: `python -m pip install --upgrade "handoverlab[gui]"`.
+
+The switches `--server.enableCORS false` and `--server.enableXsrfProtection false` are not needed for any of these:
+Streamlit always accepts a page opened from 127.0.0.1 or localhost. They let any web page in the browser talk to the
+dashboard, so leave them alone.

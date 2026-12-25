@@ -161,9 +161,12 @@ usage: handoverlab gui [-h] [--port PORT] [--address ADDRESS] [--headless]
 
 options:
   -h, --help         show this help message and exit
-  --port PORT        port of the local server (default 8501)
-  --address ADDRESS  address to listen on (default localhost)
+  --port PORT        port of the local server (default: 8501, or the next free one)
+  --address ADDRESS  address to listen on (default 127.0.0.1)
   --headless         do not open a browser window
+
+Options with a dot in the name (--server.maxUploadSize 500), and everything after --, are passed
+to 'streamlit run'.
 ```
 
 ## ns3
